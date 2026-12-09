@@ -1,0 +1,47 @@
+[package]
+name = "displayswitch"
+version = "0.1.0"
+edition = "2024"
+description = "Kleine portable Tray-App zum Umschalten von Bildschirm-Profilen unter Windows"
+build = "build.rs"
+
+[lib]
+name = "displayswitch"
+path = "src/lib.rs"
+
+# Ohne Konsolenfenster: Tray-App und stilles Umschalten aus Verknüpfungen.
+[[bin]]
+name = "displayswitch"
+path = "src/bin/displayswitch.rs"
+
+# Konsolen-Variante für Skripte: nur sie setzt in PowerShell/cmd einen Rückgabewert.
+[[bin]]
+name = "displayswitch-cli"
+path = "src/bin/displayswitch-cli.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Bewusst 0.59: stabile, bekannte API; die CCD-Strukturen sind ohnehin selbst deklariert (src/ccd.rs).
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
