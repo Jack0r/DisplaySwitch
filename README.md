@@ -109,7 +109,7 @@ kein VC++-Redistributable. Das Symbol erzeugt `tools/make-icon.ps1`.
 
 ### CI und Releases
 
-GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push und Pull Request auf
+GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push auf
 `windows-latest` Clippy (Warnungen gelten als Fehler), die Tests und einen Release-Build aus.
 Die beiden Exe-Dateien liegen danach als Artefakt am Workflow-Lauf.
 
