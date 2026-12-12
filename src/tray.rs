@@ -26,7 +26,14 @@ const CMD_SAVE: usize = 1;
 const CMD_EDIT: usize = 2;
 const CMD_AUTOSTART: usize = 3;
 const CMD_EXIT: usize = 4;
+/// Menü-IDs je Profil: Basis + Index. Je Bereich ist Platz für 900 Profile.
 const CMD_PROFILE_BASE: usize = 100;
+const CMD_RENAME_BASE: usize = 1000;
+const CMD_HOTKEY_BASE: usize = 2000;
+const CMD_DELETE_BASE: usize = 3000;
+const CMD_RANGE: usize = 900;
+/// ID für die Probe-Anmeldung eines neuen Kürzels (Profile nutzen 1, 2, 3 …).
+const HOTKEY_TEST_ID: i32 = 0xBFFF;
 
 struct State {
     hwnd: HWND,
@@ -145,7 +152,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             guarded(|| hotkey_pressed(id));
             0
         }
-        WM_TIMER if wparam == TIMER_CONFIG => {
+        // Nicht während eines offenen Dialogs: beim Tastenkürzel-Dialog sind die Kürzel absichtlich
+        // abgemeldet. Die Änderung wird beim nächsten Tick nachgeholt.
+        WM_TIMER if wparam == TIMER_CONFIG && !BUSY.with(|b| b.get()) => {
             let path = config_path();
             let now = mtime(&path);
             if with_state(|s| std::mem::replace(&mut s.config_mtime, now)) != now {
@@ -301,9 +310,7 @@ fn reload_hotkeys() {
     };
     with_state(|s| s.last_config_error.clear());
     let hwnd = with_state(|s| s.hwnd);
-    for (id, _) in with_state(|s| std::mem::take(&mut s.registered_hotkeys)) {
-        unsafe { UnregisterHotKey(hwnd, id) };
-    }
+    unregister_all_hotkeys();
     let mut problems = Vec::new();
     let mut registered: Vec<(i32, String)> = Vec::new();
     let mut seen: Vec<(String, String)> = Vec::new(); // (normalisiertes Kürzel, Profil)
@@ -346,18 +353,129 @@ fn save_current() {
         .map(|d| d.monitor.name)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "Profil".into());
-    let Some(name) = ui::input_box(hwnd, "Name für die aktuelle Bildschirm-Konfiguration:", &suggestion) else {
+    let Some(name) =
+        ui::input_box(hwnd, "Profil speichern", "Name für die aktuelle Bildschirm-Konfiguration:", &suggestion, "Speichern")
+    else {
         return;
     };
     match commands::save_current(&config_path(), &name) {
         Ok(text) => notify(&text, false),
         Err(e) => notify(&e, true),
     }
+    config_written();
+}
+
+/// Nach jeder Änderung der Datei aus dem Tray: Kürzel und Tooltip neu laden.
+fn config_written() {
     reload_hotkeys();
     // Bereits neu geladen: der Timer soll es nicht noch einmal tun.
     let path = config_path();
     with_state(|s| s.config_mtime = mtime(&path));
     update_tooltip();
+}
+
+fn rename_profile(name: &str) {
+    let hwnd = with_state(|s| s.hwnd);
+    let prompt = format!("Neuer Name für „{name}“:");
+    let Some(new) = ui::input_box(hwnd, "Profil umbenennen", &prompt, name, "Umbenennen") else { return };
+    if new == name {
+        return;
+    }
+    match profile::update(&config_path(), |c| c.rename(name, &new)) {
+        Ok(new) => notify(&format!("„{name}“ heißt jetzt „{new}“."), false),
+        Err(e) => notify(&e, true),
+    }
+    config_written();
+}
+
+fn delete_profile(name: &str) {
+    let hwnd = with_state(|s| s.hwnd);
+    if !ui::confirm(hwnd, &format!("Profil „{name}“ wirklich löschen?")) {
+        return;
+    }
+    match profile::update(&config_path(), |c| c.remove(name)) {
+        Ok(p) => notify(&format!("Profil „{}“ gelöscht.", p.name), false),
+        Err(e) => notify(&e, true),
+    }
+    config_written();
+}
+
+fn unregister_all_hotkeys() {
+    let hwnd = with_state(|s| s.hwnd);
+    for (id, _) in with_state(|s| std::mem::take(&mut s.registered_hotkeys)) {
+        unsafe { UnregisterHotKey(hwnd, id) };
+    }
+}
+
+fn change_hotkey(name: &str) {
+    let Some(cfg) = load_or_notify() else { return };
+    let Some(current) = cfg.find(name).map(|p| p.hotkey.clone().filter(|h| !h.trim().is_empty())) else {
+        notify(&format!("Profil „{name}“ gibt es nicht (mehr)."), true);
+        return;
+    };
+    // Eigene Kürzel abmelden, solange das Fenster offen ist: sonst fängt Windows sie ab,
+    // bevor das Kürzelfeld sie sieht. Danach werden sie in jedem Fall neu angemeldet.
+    unregister_all_hotkeys();
+    let result = ask_hotkey(name, current.as_deref());
+    match result {
+        Ok(None) => reload_hotkeys(),
+        Ok(Some(text)) => {
+            let hotkey = (!text.is_empty()).then_some(text.as_str());
+            match profile::update(&config_path(), |c| c.set_hotkey(name, hotkey)) {
+                Ok(()) if text.is_empty() => notify(&format!("„{name}“ hat jetzt kein Tastenkürzel."), false),
+                Ok(()) => notify(&format!("Tastenkürzel für „{name}“: {text}"), false),
+                Err(e) => notify(&e, true),
+            }
+            config_written();
+        }
+        Err(e) => {
+            notify(&e, true);
+            reload_hotkeys();
+        }
+    }
+}
+
+/// Fragt so lange nach einem Kürzel, bis es gültig ist oder abgebrochen wird.
+/// `Ok(None)` = abgebrochen oder unverändert, `Ok(Some(""))` = Kürzel entfernen.
+fn ask_hotkey(name: &str, current: Option<&str>) -> Result<Option<String>, String> {
+    let hwnd = with_state(|s| s.hwnd);
+    let initial = current.and_then(|h| hotkeys::parse(h).ok()).map_or(0, |(m, vk)| hotkeys::to_hotkey_field(m, vk));
+    let prompt = format!("Tastenkombination für „{name}“ drücken.\nAktuell: {}", current.unwrap_or("keins"));
+    let mut value = initial;
+    loop {
+        let Some(v) = ui::hotkey_box(hwnd, "Tastenkürzel ändern", &prompt, value) else { return Ok(None) };
+        value = v;
+        // Unverändert: Datei nicht anfassen (erhält auch Kürzel mit Win-Taste, die das Feld
+        // nicht darstellen kann).
+        if v == initial && initial != 0 {
+            return Ok(None);
+        }
+        let Some((mods, vk)) = hotkeys::from_hotkey_field(v) else {
+            return Ok(current.map(|_| String::new()));
+        };
+        let Some(text) = hotkeys::format(mods, vk) else {
+            notify(
+                "Diese Taste geht nicht. Möglich sind A–Z, 0–9, F1–F24, Ziffernblock, Pfeiltasten, \
+                 Pos1, Ende, Bild auf/ab, Einfg, Entf, Leertaste und Pause.",
+                true,
+            );
+            continue;
+        };
+        // Gültigkeit und doppelte Vergabe prüfen, ohne zu speichern.
+        let Some(mut check) = load_or_notify() else { return Ok(None) };
+        if let Err(e) = check.set_hotkey(name, Some(&text)) {
+            notify(&e, true);
+            continue;
+        }
+        // Belegt ein anderes Programm die Kombination? Alle eigenen sind gerade abgemeldet.
+        let (m, k) = hotkeys::parse(&text)?;
+        if unsafe { RegisterHotKey(hwnd, HOTKEY_TEST_ID, m, k) } == 0 {
+            notify(&format!("{text} ist schon von einem anderen Programm belegt."), true);
+            continue;
+        }
+        unsafe { UnregisterHotKey(hwnd, HOTKEY_TEST_ID) };
+        return Ok(Some(text));
+    }
 }
 
 fn edit_config() {
@@ -390,7 +508,7 @@ fn show_menu() {
     let active = active_index(&cfg);
     unsafe {
         let menu = CreatePopupMenu();
-        for (i, p) in cfg.profiles.iter().enumerate() {
+        for (i, p) in cfg.profiles.iter().enumerate().take(CMD_RANGE) {
             let label = match p.hotkey.as_deref().filter(|h| !h.trim().is_empty()) {
                 Some(h) => format!("{}\t{h}", p.name.replace('&', "&&")),
                 None => p.name.replace('&', "&&"),
@@ -404,6 +522,17 @@ fn show_menu() {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide("(noch keine Profile)").as_ptr());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        // Verwalten: je Profil ein Untermenü. Zerstört wird es mit dem Hauptmenü.
+        let manage = CreatePopupMenu();
+        for (i, p) in cfg.profiles.iter().enumerate().take(CMD_RANGE) {
+            let sub = CreatePopupMenu();
+            AppendMenuW(sub, MF_STRING, CMD_RENAME_BASE + i, ui::wide("Umbenennen…").as_ptr());
+            AppendMenuW(sub, MF_STRING, CMD_HOTKEY_BASE + i, ui::wide("Tastenkürzel ändern…").as_ptr());
+            AppendMenuW(sub, MF_STRING, CMD_DELETE_BASE + i, ui::wide("Löschen…").as_ptr());
+            AppendMenuW(manage, MF_STRING | MF_POPUP, sub as usize, ui::wide(&p.name.replace('&', "&&")).as_ptr());
+        }
+        let manage_flags = if cfg.profiles.is_empty() { MF_GRAYED } else { 0 };
+        AppendMenuW(menu, MF_STRING | MF_POPUP | manage_flags, manage as usize, ui::wide("Profile verwalten").as_ptr());
         AppendMenuW(menu, MF_STRING, CMD_SAVE, ui::wide("Aktuelle Konfiguration als Profil speichern…").as_ptr());
         AppendMenuW(menu, MF_STRING, CMD_EDIT, ui::wide("Konfiguration bearbeiten").as_ptr());
         let auto = if ui::autostart_enabled() { MF_CHECKED } else { 0 };
@@ -433,12 +562,21 @@ fn show_menu() {
             CMD_EXIT => {
                 DestroyWindow(hwnd);
             }
-            c if c >= CMD_PROFILE_BASE => {
-                if let Some(p) = cfg.profiles.get(c - CMD_PROFILE_BASE) {
-                    apply_named(&p.name.clone());
+            c => {
+                let Some(base) = [CMD_PROFILE_BASE, CMD_RENAME_BASE, CMD_HOTKEY_BASE, CMD_DELETE_BASE]
+                    .into_iter()
+                    .find(|b| (*b..*b + CMD_RANGE).contains(&c))
+                else {
+                    return;
+                };
+                let Some(name) = cfg.profiles.get(c - base).map(|p| p.name.clone()) else { return };
+                match base {
+                    CMD_PROFILE_BASE => apply_named(&name),
+                    CMD_RENAME_BASE => rename_profile(&name),
+                    CMD_HOTKEY_BASE => change_hotkey(&name),
+                    _ => delete_profile(&name),
                 }
             }
-            _ => {}
         }
     }
 }

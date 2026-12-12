@@ -73,6 +73,83 @@ fn parse_key(k: &str) -> Option<u32> {
     })
 }
 
+/// Gegenstück zu `parse`: macht aus Modifikatoren und Tastencode wieder Text in der
+/// Standardschreibweise (z. B. "Ctrl+Alt+Shift+F9"). `None` für Tasten, die `parse` nicht kennt.
+pub fn format(mods: u32, vk: u32) -> Option<String> {
+    let key = key_name(vk)?;
+    let mut parts: Vec<String> = Vec::new();
+    for (flag, name) in [(MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")] {
+        if mods & flag != 0 {
+            parts.push(name.into());
+        }
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
+fn key_name(vk: u32) -> Option<String> {
+    Some(match vk {
+        0x30..=0x39 | 0x41..=0x5A => char::from_u32(vk)?.to_string(),
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x13 => "Pause".into(),
+        0x20 => "Space".into(),
+        0x21 => "PageUp".into(),
+        0x22 => "PageDown".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        _ => return None,
+    })
+}
+
+// Modifikatoren des Windows-Kürzelfelds (HKM_GETHOTKEY/HKM_SETHOTKEY), Werte aus CommCtrl.h.
+const HOTKEYF_SHIFT: u32 = 0x1;
+const HOTKEYF_CONTROL: u32 = 0x2;
+const HOTKEYF_ALT: u32 = 0x4;
+
+/// Wert des Kürzelfelds (Low-Byte Tastencode, High-Byte HOTKEYF_*) → (MOD_*, Tastencode).
+/// `None`, wenn das Feld leer ist. Das Feld kennt keine Win-Taste; HOTKEYF_EXT (erweiterte
+/// Taste) spielt für RegisterHotKey keine Rolle und wird ignoriert.
+pub fn from_hotkey_field(value: u32) -> Option<(u32, u32)> {
+    let vk = value & 0xFF;
+    if vk == 0 {
+        return None;
+    }
+    let f = (value >> 8) & 0xFF;
+    let mut mods = 0;
+    if f & HOTKEYF_SHIFT != 0 {
+        mods |= MOD_SHIFT;
+    }
+    if f & HOTKEYF_CONTROL != 0 {
+        mods |= MOD_CONTROL;
+    }
+    if f & HOTKEYF_ALT != 0 {
+        mods |= MOD_ALT;
+    }
+    Some((mods, vk))
+}
+
+/// Gegenstück zu `from_hotkey_field` zum Vorbelegen des Felds. Die Win-Taste fällt weg.
+pub fn to_hotkey_field(mods: u32, vk: u32) -> u32 {
+    let mut f = 0;
+    if mods & MOD_SHIFT != 0 {
+        f |= HOTKEYF_SHIFT;
+    }
+    if mods & MOD_CONTROL != 0 {
+        f |= HOTKEYF_CONTROL;
+    }
+    if mods & MOD_ALT != 0 {
+        f |= HOTKEYF_ALT;
+    }
+    (f << 8) | (vk & 0xFF)
+}
+
 /// Einheitliche Schreibweise zum Vergleichen ("ctrl + ALT+shift+1" == "Ctrl+Alt+Shift+1").
 pub fn normalize(text: &str) -> String {
     match parse(text) {
@@ -98,6 +175,33 @@ mod tests {
         assert_eq!(parse("F13"), Ok((MOD_NOREPEAT, 0x7C)));
         assert_eq!(normalize("ctrl + ALT+shift+1"), normalize("Ctrl+Alt+Shift+1"));
         assert_ne!(normalize("Ctrl+Alt+1"), normalize("Ctrl+Alt+Shift+1"));
+    }
+
+    #[test]
+    fn format_ist_gegenstueck_zu_parse() {
+        for text in ["Ctrl+Alt+Shift+1", "Ctrl+Alt+F9", "Shift+Win+T", "Ctrl+Num5", "F13", "Alt+PageDown", "Ctrl+Shift+Delete"] {
+            let (mods, vk) = parse(text).unwrap();
+            assert_eq!(format(mods, vk).as_deref(), Some(text));
+        }
+        // Deutsche Namen werden in die Standardschreibweise übersetzt.
+        let (mods, vk) = parse("strg+umschalt+pos1").unwrap();
+        assert_eq!(format(mods, vk).as_deref(), Some("Ctrl+Shift+Home"));
+        // Unbekannte Taste (z. B. VK_OEM_PLUS) ergibt nichts statt eines unbrauchbaren Kürzels.
+        assert_eq!(format(MOD_CONTROL, 0xBB), None);
+    }
+
+    #[test]
+    fn kuerzelfeld_umrechnen() {
+        // Ctrl+Alt+Shift+1 wie vom Kürzelfeld geliefert: HOTKEYF 0x7, VK 0x31.
+        assert_eq!(from_hotkey_field(0x0731), Some((MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x31)));
+        // HOTKEYF_EXT (0x8) wird ignoriert, leeres Feld ergibt nichts.
+        assert_eq!(from_hotkey_field(0x0A25), Some((MOD_CONTROL, 0x25)));
+        assert_eq!(from_hotkey_field(0x0700), None);
+        assert_eq!(from_hotkey_field(0), None);
+        // Hin und zurück; die Win-Taste geht beim Vorbelegen verloren.
+        let (mods, vk) = parse("Ctrl+Alt+F9").unwrap();
+        assert_eq!(from_hotkey_field(to_hotkey_field(mods, vk)), Some((MOD_CONTROL | MOD_ALT, 0x78)));
+        assert_eq!(to_hotkey_field(MOD_WIN | MOD_SHIFT, 0x54), 0x0154);
     }
 
     #[test]
