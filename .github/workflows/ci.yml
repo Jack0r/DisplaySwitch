@@ -1,12 +1,13 @@
 name: CI
 
-# Bei jedem Push (alle Branches) und bei Pull Requests: Clippy, Tests, Release-Build.
+# Bei jedem Push (alle Branches): Clippy, Tests, Release-Build.
+# Kein eigener pull_request-Trigger: PRs aus diesem Repo zeigen den Push-Lauf ohnehin an,
+# sonst liefe die CI pro PR-Push doppelt.
 # Bei einem Tag `v*` (z. B. v0.2.0) zusätzlich ein GitHub-Release mit beiden Exe-Dateien.
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
