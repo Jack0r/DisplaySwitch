@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE_NAME: &str = "displayswitch.json";
+/// Längere Namen passen nicht sinnvoll ins Tray-Menü (auch Grenze des Eingabefelds).
+pub const NAME_MAX_CHARS: usize = 100;
 
 /// Woran ein Bildschirm wiedererkannt wird. Bewusst ohne Adapter-LUID: die ändert sich bei
 /// jedem Neustart und wird beim Anwenden neu ermittelt.
@@ -95,6 +97,56 @@ impl Config {
         self.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 
+    fn index_of(&self, name: &str) -> Result<usize, String> {
+        self.profiles
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("Profil „{}“ gibt es nicht (mehr).", name.trim()))
+    }
+
+    /// Benennt ein Profil um und gibt den neuen Namen (ohne Leerzeichen am Rand) zurück.
+    /// Nur die Groß-/Kleinschreibung des eigenen Namens zu ändern ist erlaubt.
+    pub fn rename(&mut self, old: &str, new: &str) -> Result<String, String> {
+        let i = self.index_of(old)?;
+        let new = new.trim();
+        if new.is_empty() {
+            return Err("Der Name darf nicht leer sein.".into());
+        }
+        if new.chars().count() > NAME_MAX_CHARS {
+            return Err(format!("Der Name ist zu lang (höchstens {NAME_MAX_CHARS} Zeichen)."));
+        }
+        if let Some(other) = self.profiles.iter().enumerate().find(|(j, p)| *j != i && p.name.eq_ignore_ascii_case(new)) {
+            return Err(format!("Es gibt schon ein Profil „{}“.", other.1.name));
+        }
+        self.profiles[i].name = new.to_string();
+        Ok(new.to_string())
+    }
+
+    /// Entfernt ein Profil und gibt es zurück.
+    pub fn remove(&mut self, name: &str) -> Result<Profile, String> {
+        let i = self.index_of(name)?;
+        Ok(self.profiles.remove(i))
+    }
+
+    /// Setzt das Tastenkürzel eines Profils; `None` oder leer entfernt es. Abgelehnt werden
+    /// ungültige und bereits von einem anderen Profil belegte Kürzel.
+    pub fn set_hotkey(&mut self, name: &str, hotkey: Option<&str>) -> Result<(), String> {
+        let i = self.index_of(name)?;
+        let hotkey = hotkey.map(str::trim).filter(|h| !h.is_empty());
+        if let Some(hk) = hotkey {
+            crate::hotkeys::parse(hk)?;
+            let norm = crate::hotkeys::normalize(hk);
+            let taken = self.profiles.iter().enumerate().find(|(j, p)| {
+                *j != i && p.hotkey.as_deref().is_some_and(|h| crate::hotkeys::normalize(h) == norm)
+            });
+            if let Some((_, other)) = taken {
+                return Err(format!("{hk} gehört schon zu „{}“.", other.name));
+            }
+        }
+        self.profiles[i].hotkey = hotkey.map(str::to_string);
+        Ok(())
+    }
+
     /// Legt das Profil an oder ersetzt ein gleichnamiges. Ein vorhandenes Tastenkürzel bleibt
     /// erhalten; ein neues Profil bekommt das nächste freie Standardkürzel.
     /// Gibt den Index des Profils zurück und ob ein bestehendes ersetzt wurde.
@@ -157,6 +209,15 @@ pub fn save(path: &Path, config: &Config) -> Result<(), String> {
         .map_err(|e| format!("{} kann nicht geschrieben werden: {e}", path.display()))
 }
 
+/// Lädt die Datei, ändert sie mit `f` und speichert sie. Ist sie fehlerhaft oder schlägt `f`
+/// fehl, wird nichts geschrieben.
+pub fn update<T>(path: &Path, f: impl FnOnce(&mut Config) -> Result<T, String>) -> Result<T, String> {
+    let mut config = load(path)?;
+    let result = f(&mut config)?;
+    save(path, &config)?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +272,69 @@ mod tests {
         save(&path, &cfg).unwrap();
         assert_eq!(load(&path).unwrap(), cfg);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn update_schreibt_nur_bei_erfolg() {
+        let dir = std::env::temp_dir().join(format!("ds-test-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cfg.json");
+        save(&path, &Config { confirm_revert_seconds: 0, profiles: vec![profile("A")] }).unwrap();
+        assert_eq!(update(&path, |c| c.rename("a", "B")), Ok("B".to_string()));
+        assert_eq!(load(&path).unwrap().profiles[0].name, "B");
+        // Fehlgeschlagene Änderung lässt die Datei unverändert.
+        assert!(update(&path, |c| c.remove("Fehlt")).is_err());
+        assert_eq!(load(&path).unwrap().profiles.len(), 1);
+        // Kaputte Datei wird nie überschrieben.
+        std::fs::write(&path, "{ kaputt").unwrap();
+        assert!(update(&path, |c| c.remove("B")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ kaputt");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn umbenennen() {
+        let mut cfg = Config { confirm_revert_seconds: 0, profiles: vec![profile("Monitor"), profile("TV")] };
+        assert_eq!(cfg.rename(" tv ", "  Fernseher "), Ok("Fernseher".to_string()));
+        assert_eq!(cfg.profiles[1].name, "Fernseher");
+        // Nur Groß-/Kleinschreibung ändern geht.
+        assert_eq!(cfg.rename("monitor", "MONITOR"), Ok("MONITOR".to_string()));
+        // Gegenproben: belegter Name, leer, zu lang, unbekanntes Profil.
+        assert!(cfg.rename("Fernseher", "monitor").is_err());
+        assert!(cfg.rename("Fernseher", "   ").is_err());
+        assert!(cfg.rename("Fernseher", &"x".repeat(NAME_MAX_CHARS + 1)).is_err());
+        assert!(cfg.rename("Gibtsnicht", "Neu").is_err());
+        assert_eq!(cfg.profiles[1].name, "Fernseher");
+    }
+
+    #[test]
+    fn loeschen() {
+        let mut cfg = Config { confirm_revert_seconds: 0, profiles: vec![profile("A"), profile("B"), profile("C")] };
+        assert_eq!(cfg.remove("b").map(|p| p.name), Ok("B".to_string()));
+        assert_eq!(cfg.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["A", "C"]);
+        assert!(cfg.remove("B").is_err());
+        assert_eq!(cfg.profiles.len(), 2);
+    }
+
+    #[test]
+    fn kuerzel_setzen_und_entfernen() {
+        let mut cfg = Config::default();
+        cfg.upsert(profile("A"));
+        cfg.upsert(profile("B"));
+        assert_eq!(cfg.set_hotkey("a", Some(" Ctrl+Alt+F9 ")), Ok(()));
+        assert_eq!(cfg.profiles[0].hotkey.as_deref(), Some("Ctrl+Alt+F9"));
+        // Belegt (andere Schreibweise), ungültig: abgelehnt, altes Kürzel bleibt.
+        assert!(cfg.set_hotkey("B", Some("strg+alt+f9")).is_err());
+        assert!(cfg.set_hotkey("B", Some("Q")).is_err());
+        assert_eq!(cfg.profiles[1].hotkey.as_deref(), Some("Ctrl+Alt+Shift+2"));
+        // Das eigene Kürzel erneut setzen ist kein Konflikt.
+        assert_eq!(cfg.set_hotkey("A", Some("Ctrl+Alt+F9")), Ok(()));
+        // Entfernen: None oder leer.
+        assert_eq!(cfg.set_hotkey("A", None), Ok(()));
+        assert_eq!(cfg.profiles[0].hotkey, None);
+        assert_eq!(cfg.set_hotkey("B", Some("  ")), Ok(()));
+        assert_eq!(cfg.profiles[1].hotkey, None);
+        assert!(cfg.set_hotkey("C", None).is_err());
     }
 
     #[test]
