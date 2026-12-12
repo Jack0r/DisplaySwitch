@@ -106,3 +106,19 @@ cargo build --release   # → target\release\displayswitch.exe und displayswitch
 
 Die Exe-Dateien werden mit statischer C-Laufzeit gebaut (`.cargo/config.toml`), brauchen also
 kein VC++-Redistributable. Das Symbol erzeugt `tools/make-icon.ps1`.
+
+### CI und Releases
+
+GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push und Pull Request auf
+`windows-latest` Clippy (Warnungen gelten als Fehler), die Tests und einen Release-Build aus.
+Die beiden Exe-Dateien liegen danach als Artefakt am Workflow-Lauf.
+
+Für ein Release die Version in `Cargo.toml` erhöhen, committen und einen passenden Tag pushen:
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+Der Workflow legt dann ein GitHub-Release mit `displayswitch.exe` und `displayswitch-cli.exe` an.
+Passt der Tag nicht zur Version in `Cargo.toml`, bricht er ab.
