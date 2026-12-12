@@ -29,6 +29,11 @@ Danach gibt es vier Wege umzuschalten:
 | Kommandozeile | siehe unten |
 
 Weitere Menüpunkte:
+- **Profile verwalten** → Profil → **Umbenennen…**, **Tastenkürzel ändern…** oder **Löschen…**.
+  Beim Tastenkürzel drückt man die gewünschte Kombination einfach im Eingabefeld; „Kein Kürzel“
+  entfernt es. Doppelt vergebene oder von einem anderen Programm belegte Kombinationen werden
+  abgelehnt. Das Feld kennt keine Win-Taste: Kürzel mit `Win` nur in der JSON-Datei eintragen
+  (sie bleiben erhalten, solange man sie im Dialog nicht ändert).
 - **Konfiguration bearbeiten** öffnet die JSON-Datei. Änderungen gelten nach dem Speichern sofort.
 - **Mit Windows starten** legt einen Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` an.
   Das ist der einzige Registry-Zugriff der App.
