@@ -24,6 +24,17 @@ The exe files are not signed, so Windows SmartScreen may show a warning the firs
 them: “More info” → “Run anyway”. The release page shows the SHA-256 checksum of each file, which you
 can compare with `Get-FileHash displayswitch.exe`.
 
+Releases after 0.4.1 also have a signed
+[attestation](https://github.com/Jack0r/DisplaySwitch/attestations). It proves that GitHub Actions
+built the exe files from the source code in this repository. To check it, use the
+[GitHub CLI](https://cli.github.com/) (sign in once with `gh auth login`):
+
+```powershell
+gh attestation verify displayswitch.exe --repo Jack0r/DisplaySwitch
+```
+
+The attestation does not affect the SmartScreen warning.
+
 To remove the app, turn off “Start with Windows” in the settings, exit it and delete the folder.
 
 ## Usage
@@ -172,7 +183,7 @@ For a release:
    `resources/app.manifest`, update `CHANGELOG.md` and merge to `master`.
 2. Under Actions → CI → “Run workflow”, start the workflow on `master`. It creates a draft release
    for this version with both exe files attached and the section from `CHANGELOG.md` as its
-   description.
+   description, and attests the origin of the exe files.
 3. Check the description of the draft and publish it. This also creates the tag.
 
 ## License
