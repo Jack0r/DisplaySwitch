@@ -1,13 +1,12 @@
 name: CI
 
-# Bei jedem Push (alle Branches): Clippy, Tests, Release-Build.
-# Kein eigener pull_request-Trigger: PRs aus diesem Repo zeigen den Push-Lauf ohnehin an,
-# sonst liefe die CI pro PR-Push doppelt.
-# Bei einem Tag `v*` (z. B. v0.2.0) zusätzlich ein GitHub-Release mit beiden Exe-Dateien.
+# On every push (all branches) and for pull requests from forks: Clippy, tests, release build.
+# Started by hand on master, it also creates a draft release with both exe files. The draft is
+# published on the GitHub page, so a release never goes live without its files.
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -18,12 +17,14 @@ env:
 
 jobs:
   build:
-    name: Clippy, Tests, Release-Build
+    name: Clippy, tests, release build
+    # Pull requests from this repo already have a push run; do not run twice.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Rust-Toolchain (stable, MSVC)
+      - name: Rust toolchain (stable, MSVC)
         shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -38,7 +39,7 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
-      - name: Release-Build
+      - name: Release build
         run: cargo build --release --locked
 
       - uses: actions/upload-artifact@v7
@@ -50,8 +51,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: GitHub-Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Draft release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -59,29 +60,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Schutz vor Versehen: Tag v1.2.3 muss zur Version in Cargo.toml passen.
-      - name: Tag gegen Cargo.toml prüfen
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME passt nicht zur Cargo.toml-Version $version"
-            exit 1
-          fi
-
       - uses: actions/download-artifact@v8
         with:
           name: displayswitch-windows-x64
           path: dist
 
-      # Über die GitHub-Seite angelegte Releases gibt es hier schon: nur die Dateien anhängen,
-      # die selbst geschriebene Beschreibung bleibt. Sonst neu anlegen, mit automatischer Liste.
-      - name: Release anlegen oder ergänzen
+      # A published version is never touched. An existing draft gets the new files and keeps its
+      # description.
+      - name: Create or update the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(dist/displayswitch.exe dist/displayswitch-cli.exe)
-          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --generate-notes
-          fi
+          tag="v$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)"
+          files=(dist/displayswitch.exe dist/displayswitch-cli.exe LICENSE THIRD-PARTY-LICENSES.txt)
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo none)
+          case "$draft" in
+            none)
+              gh release create "$tag" "${files[@]}" --draft --title "$tag" --target "$GITHUB_SHA" --generate-notes ;;
+            true)
+              gh release upload "$tag" "${files[@]}" --clobber
+              gh release edit "$tag" --target "$GITHUB_SHA" ;;
+            *)
+              echo "::error::$tag is already published. Increase the version in Cargo.toml first."
+              exit 1 ;;
+          esac

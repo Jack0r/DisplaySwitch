@@ -1,0 +1,23 @@
+# Changelog
+
+## Unreleased
+
+- The app, the documentation and the code are now in English. Existing configuration files keep
+  working, including German key names such as `Strg`.
+- DisplaySwitch is now licensed under GPL-3.0.
+
+## 0.3.0 – 2026-12-22
+
+- More compact tray menu: managing profiles and starting with Windows are now only in the settings
+  window.
+- More detailed tooltip: the active profile with its hotkey and displays, and the other profiles
+  with their hotkeys.
+
+## 0.2.0 – 2026-12-22
+
+First release.
+
+- Save display profiles and switch between them: tray menu, left-click, hotkey or command line.
+- Settings window: name, hotkey, order and primary display of each profile; resolution, refresh rate
+  and orientation of each display.
+- Optional “Keep?” prompt that reverts automatically, and starting with Windows.

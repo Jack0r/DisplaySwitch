@@ -1,8 +1,8 @@
-//! Dialog „Einstellungen“: Profile und allgemeine Einstellungen in einem Fenster.
+//! “Settings” dialog: profiles and general settings in one window.
 //!
-//! Bearbeitet wird eine Kopie, geschrieben erst bei „Speichern“. Der Zustand liegt in einem
-//! thread_local; Ausleihen werden nie über Aufrufe an Bedienelemente gehalten, weil diese die
-//! Fensterprozedur erneut aufrufen können.
+//! It edits a copy and writes only on “Save”. The state lives in a thread_local; borrows are never
+//! held across calls to controls, because those can call the window procedure
+//! again.
 
 use crate::apply::{self, Screen};
 use crate::edit::{self, ModeOption};
@@ -21,12 +21,12 @@ use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, S
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Wie der Dialog geschlossen wurde.
+/// How the dialog was closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closed {
     Cancelled,
     Saved,
-    /// Der Nutzer möchte stattdessen die JSON-Datei öffnen.
+    /// The user wants to open the JSON file instead.
     OpenJson,
 }
 
@@ -49,36 +49,36 @@ const ID_SECONDS: i32 = 131;
 const ID_AUTOSTART: i32 = 132;
 const ID_JSON: i32 = 140;
 
-/// Bedienelemente, die nur mit ausgewähltem Profil sinnvoll sind.
+/// Controls that only make sense with a selected profile.
 const PROFILE_CONTROLS: [i32; 5] = [ID_DELETE, ID_NAME, ID_HOTKEY, ID_HOTKEY_CLEAR, ID_SCREEN];
 
-/// Vorschlag, wenn die Rückfrage im Dialog eingeschaltet wird.
+/// Suggested value when the prompt is switched on in the dialog.
 const DEFAULT_CONFIRM_SECONDS: u32 = 15;
 const MAX_CONFIRM_SECONDS: u32 = 999;
 
-// Aus WinUser.h; windows-sys führt sie nicht bzw. in anderen Modulen.
+// From WinUser.h; windows-sys lacks them or has them in other modules.
 const EM_LIMITTEXT: u32 = 0x00C5;
 const SS_NOPREFIX: u32 = 0x80;
 const SS_ETCHEDHORZ: u32 = 0x10;
 
 struct Entry {
     profile: Profile,
-    /// Bildschirme wie gespeichert, um beim Zurückwählen das genaue Timing wiederherzustellen.
+    /// Displays as saved, to restore the exact timing when the old mode is chosen again.
     saved: Vec<ProfileDisplay>,
 }
 
 struct Dialog {
     hwnd: HWND,
     path: PathBuf,
-    /// Stand der Datei beim Öffnen, um fremde Änderungen zu bemerken.
+    /// State of the file when opened, to notice changes made elsewhere.
     loaded: Config,
     entries: Vec<Entry>,
     screens: Vec<Screen>,
     autostart: bool,
-    /// Ausgewähltes Profil und darin der Bildschirm.
+    /// Selected profile and the display within it.
     current: usize,
     screen: usize,
-    /// Einträge der beiden Auswahllisten, in Listenreihenfolge.
+    /// Entries of the two drop-down lists, in list order.
     resolutions: Vec<ModeOption>,
     rates: Vec<ModeOption>,
     hotkey_free: fn(&str) -> bool,
@@ -88,12 +88,12 @@ struct Dialog {
 thread_local! {
     static DIALOG: RefCell<Option<Dialog>> = const { RefCell::new(None) };
     static OPEN: Cell<bool> = const { Cell::new(false) };
-    /// Während der Code selbst Felder füllt, sind deren Änderungsmeldungen keine Eingaben.
+    /// While the code itself fills fields, their change notifications are not user input.
     static FILLING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Dialog) -> R) -> R {
-    DIALOG.with(|d| f(d.borrow_mut().as_mut().expect("Dialog-Zustand fehlt")))
+    DIALOG.with(|d| f(d.borrow_mut().as_mut().expect("dialog state missing")))
 }
 
 fn with_profile<R>(f: impl FnOnce(&mut Profile) -> R) -> Option<R> {
@@ -107,7 +107,7 @@ fn filling(f: impl FnOnce()) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Bedienelemente ansprechen
+// Talking to the controls
 
 fn item(id: i32) -> HWND {
     let hwnd = with(|d| d.hwnd);
@@ -164,7 +164,7 @@ fn ask(question: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Anzeige aus dem Zustand füllen
+// Filling the display from the state
 
 fn show_list() {
     let (names, current) = with(|d| (d.entries.iter().map(|e| e.profile.name.clone()).collect::<Vec<_>>(), d.current));
@@ -200,7 +200,7 @@ fn show_profile() {
 }
 
 fn screen_label(d: &ProfileDisplay) -> String {
-    let name = if d.monitor.name.is_empty() { "Unbenannt" } else { &d.monitor.name };
+    let name = if d.monitor.name.is_empty() { "Unnamed" } else { &d.monitor.name };
     format!("{name} ({})", ccd::output_technology_name(d.monitor.output_technology))
 }
 
@@ -208,13 +208,13 @@ fn show_hotkey_info(problem: &str) {
     let current = with_profile(|p| p.hotkey.clone().filter(|h| !h.trim().is_empty()));
     let info = match current {
         None => String::new(),
-        Some(None) => "Kein Tastenkürzel vergeben.".into(),
-        Some(Some(h)) => format!("Tastenkürzel: {h}"),
+        Some(None) => "No hotkey assigned.".into(),
+        Some(Some(h)) => format!("Hotkey: {h}"),
     };
     set_text(ID_HOTKEY_INFO, if problem.is_empty() { &info } else { problem });
 }
 
-/// Füllt Auflösung, Rate und Drehung für den ausgewählten Bildschirm.
+/// Fills resolution, rate and rotation for the selected display.
 fn show_screen() {
     struct View {
         resolutions: Vec<ModeOption>,
@@ -231,7 +231,7 @@ fn show_screen() {
         let found = apply::match_screens(p, &d.screens)[d.screen];
         let clone = edit::is_clone(p, d.screen);
         let mut modes = found.map(|s| s.modes.clone()).unwrap_or_default();
-        // Der gespeicherte Modus bleibt wählbar, auch wenn schon ein anderer ausgewählt ist.
+        // The saved mode stays selectable even if another one is already selected.
         if let Some(saved) = d.entries[d.current].saved.get(d.screen) {
             modes.insert(0, ModeOption::of(&saved.mode));
         }
@@ -241,12 +241,12 @@ fn show_screen() {
             mode,
             rotation: display.mode.rotation,
             info: match found {
-                _ if clone => "Gespiegelter Bildschirm: Die Einstellungen gelten für beide und lassen sich nur in Windows ändern.",
-                None => "Dieser Bildschirm ist gerade nicht angeschlossen oder ausgeschaltet. Windows nennt seine Auflösungen dann nicht.",
+                _ if clone => "Mirrored display: the settings apply to both and can only be changed in Windows.",
+                None => "This display is currently disconnected or switched off, so Windows does not report its resolutions.",
                 Some(s) if !s.active => {
-                    "Dieser Bildschirm ist gerade nicht aktiv. Für die volle Auswahl erst auf ein Profil mit ihm umschalten."
+                    "This display is currently not active. For the full list, first switch to a profile that uses it."
                 }
-                Some(_) => "Änderungen wirken beim nächsten Umschalten auf dieses Profil.",
+                Some(_) => "Changes take effect the next time you switch to this profile.",
             },
             clone,
         };
@@ -272,14 +272,14 @@ fn show_screen() {
             let empty = with(|d| d.entries.is_empty());
             set_text(
                 ID_SCREEN_INFO,
-                if empty { "Noch keine Profile. Neue entstehen im Tray-Menü über „Als Profil speichern…“." } else { "" },
+                if empty { "No profiles yet. Create one with “Save as profile…” in the tray menu." } else { "" },
             );
         }
     });
 }
 
 // ---------------------------------------------------------------------------------------------
-// Eingaben
+// Input
 
 fn select_profile(index: usize) {
     with(|d| {
@@ -302,14 +302,14 @@ fn move_profile(down: bool) {
     });
     if moved {
         show_list();
-        // Am Ende der Liste ist der Knopf jetzt gesperrt und verlöre sonst den Tastaturfokus.
+        // At the end of the list the button is now disabled and would otherwise lose the keyboard focus.
         unsafe { SetFocus(item(ID_LIST)) };
     }
 }
 
 fn delete_profile() {
     let Some(name) = with_profile(|p| p.name.clone()) else { return };
-    if !ask(&format!("Profil „{name}“ löschen?\n\nEndgültig wird es erst mit „Speichern“.")) {
+    if !ask(&format!("Delete profile “{name}”?\n\nThis only becomes final when you click “Save”.")) {
         return;
     }
     let index = with(|d| {
@@ -333,7 +333,7 @@ fn hotkey_edited() {
         Some((mods, vk)) => match hotkeys::format(mods, vk) {
             Some(text) => Some(text),
             None => {
-                show_hotkey_info("Diese Taste geht nicht. Das bisherige Kürzel bleibt.");
+                show_hotkey_info("This key cannot be used. Keeping the previous hotkey.");
                 return;
             }
         },
@@ -351,7 +351,7 @@ fn clear_hotkey() {
     show_hotkey_info("");
 }
 
-/// Ändert den ausgewählten Bildschirm des Profils: Profil, Index und der gespeicherte Zustand.
+/// Changes the selected display of the profile: profile, index and the saved state.
 fn change_screen(f: impl FnOnce(&mut Profile, usize, &ProfileDisplay)) {
     with(|d| {
         let screen = d.screen;
@@ -389,18 +389,18 @@ fn rate_chosen(index: usize) {
     }
 }
 
-/// Liest das Sekundenfeld; `Err` mit Meldung, wenn dort nichts Brauchbares steht.
+/// Reads the seconds field; `Err` with a message if it contains nothing usable.
 fn confirm_seconds() -> Result<u32, String> {
     if !is_checked(ID_CONFIRM) {
         return Ok(0);
     }
     match text(ID_SECONDS).trim().parse() {
         Ok(n) if (1..=MAX_CONFIRM_SECONDS).contains(&n) => Ok(n),
-        _ => Err(format!("Bitte für die Rückfrage 1 bis {MAX_CONFIRM_SECONDS} Sekunden eingeben.")),
+        _ => Err(format!("Please enter 1 to {MAX_CONFIRM_SECONDS} seconds for the prompt.")),
     }
 }
 
-/// Prüft und schreibt. `false`, wenn der Dialog offen bleiben soll.
+/// Validates and writes. `false` if the dialog should stay open.
 fn save() -> bool {
     let seconds = match confirm_seconds() {
         Ok(s) => s,
@@ -424,20 +424,20 @@ fn save() -> bool {
         return false;
     }
     let (path, loaded, hotkey_free) = with(|d| (d.path.clone(), d.loaded.clone(), d.hotkey_free));
-    // Nur neue Kürzel testen: Ein altes, das gerade belegt ist, soll das Speichern nicht verhindern.
+    // Only test new hotkeys: an old one that is taken right now should not prevent saving.
     let known: Vec<String> = loaded.profiles.iter().filter_map(|p| p.hotkey.as_deref()).map(hotkeys::normalize).collect();
     for (i, p) in config.profiles.iter().enumerate() {
         let Some(hk) = p.hotkey.as_deref().filter(|h| !h.trim().is_empty()) else { continue };
         if !known.contains(&hotkeys::normalize(hk)) && !hotkey_free(hk) {
             select_profile(i);
-            alert(&format!("{hk} ist schon von einem anderen Programm belegt."));
+            alert(&format!("{hk} is already used by another program."));
             return false;
         }
     }
     if config != loaded {
         match profile::load(&path) {
             Ok(now) if now == loaded => {}
-            Ok(_) if ask("Die Konfiguration wurde inzwischen an anderer Stelle geändert.\n\nMit den Eingaben hier überschreiben?") => {}
+            Ok(_) if ask("The configuration has been changed elsewhere in the meantime.\n\nOverwrite it with the settings entered here?") => {}
             Ok(_) => return false,
             Err(e) => {
                 alert(&e);
@@ -448,7 +448,7 @@ fn save() -> bool {
             alert(&e);
             return false;
         }
-        // Scheitert danach der Autostart, zählt der gespeicherte Stand als Ausgangspunkt.
+        // If autostart fails after this, the saved state is the new starting point.
         with(|d| d.loaded = config);
     }
     let autostart = is_checked(ID_AUTOSTART);
@@ -461,7 +461,7 @@ fn save() -> bool {
     true
 }
 
-/// Wurde seit dem Öffnen etwas geändert?
+/// Has anything been changed since the dialog was opened?
 fn is_dirty() -> bool {
     let (autostart, seconds) = (is_checked(ID_AUTOSTART), confirm_seconds());
     with(|d| {
@@ -517,7 +517,7 @@ fn command(hwnd: HWND, id: i32, code: u32) {
         (ID_HOTKEY_CLEAR, BN_CLICKED) => clear_hotkey(),
         (ID_CONFIRM, BN_CLICKED) => enable(ID_SECONDS, is_checked(ID_CONFIRM)),
         (ID_JSON, BN_CLICKED) => {
-            if !is_dirty() || ask("Änderungen in diesem Fenster verwerfen und die JSON-Datei öffnen?") {
+            if !is_dirty() || ask("Discard the changes in this window and open the JSON file?") {
                 close(hwnd, Closed::OpenJson);
             }
         }
@@ -539,8 +539,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             0
         }
-        // Alt+Buchstabe auf einer Beschriftung: IsDialogMessage bittet das Fenster, den Fokus zu setzen.
-        // Das übernähme sonst nur die Fensterprozedur echter Dialogvorlagen.
+        // Alt+letter on a label: IsDialogMessage asks the window to set the focus.
+        // Otherwise only the window procedure of real dialog templates would do that.
         WM_NEXTDLGCTL => {
             unsafe {
                 let by_handle = lparam & 0xFFFF != 0;
@@ -553,7 +553,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             close(hwnd, Closed::Cancelled);
             0
         }
-        // Auf jedem Weg, auf dem das Fenster verschwindet, endet die Schleife in `run`.
+        // Whichever way the window disappears, the loop in `run` ends.
         WM_DESTROY => {
             OPEN.set(false);
             0
@@ -563,12 +563,12 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 }
 
 // ---------------------------------------------------------------------------------------------
-// Fenster aufbauen
+// Building the window
 
 const WIDTH: i32 = 640;
 const HEIGHT: i32 = 452;
 
-/// Legt alle Bedienelemente an. Maße in Pixeln bei 96 dpi; die Reihenfolge ist die Tab-Reihenfolge.
+/// Creates all controls. Sizes in pixels at 96 dpi; the order is the tab order.
 fn create_controls(dlg: HWND, font: HFONT, px: impl Fn(i32) -> i32) {
     const BUTTON: u32 = WS_TABSTOP;
     const DEFAULT_BUTTON: u32 = WS_TABSTOP | BS_DEFPUSHBUTTON as u32;
@@ -599,57 +599,57 @@ fn create_controls(dlg: HWND, font: HFONT, px: impl Fn(i32) -> i32) {
     };
     let label = |text: &str, y: i32| make("STATIC", text, 0, 212, y + 4, 118, 18, -1);
 
-    make("STATIC", "&Profile:", 0, 12, 12, 170, 18, -1);
+    make("STATIC", "&Profiles:", 0, 12, 12, 170, 18, -1);
     make("LISTBOX", "", LIST, 12, 32, 170, 236, ID_LIST);
-    make("BUTTON", "Nach &oben", BUTTON, 12, 274, 82, 26, ID_UP);
-    make("BUTTON", "Nach &unten", BUTTON, 100, 274, 82, 26, ID_DOWN);
-    make("BUTTON", "&Löschen…", BUTTON, 12, 304, 170, 26, ID_DELETE);
+    make("BUTTON", "Move &up", BUTTON, 12, 274, 82, 26, ID_UP);
+    make("BUTTON", "Move d&own", BUTTON, 100, 274, 82, 26, ID_DOWN);
+    make("BUTTON", "D&elete…", BUTTON, 12, 304, 170, 26, ID_DELETE);
 
-    make("BUTTON", "Ausgewähltes Profil", GROUP, 196, 8, 432, 322, -1);
+    make("BUTTON", "Selected profile", GROUP, 196, 8, 432, 322, -1);
     label("&Name:", 32);
     let name = make("EDIT", "", EDIT, 334, 32, 280, 24, ID_NAME);
-    label("&Tastenkürzel:", 64);
+    label("&Hotkey:", 64);
     make("msctls_hotkey32", "", WS_TABSTOP, 334, 64, 186, 24, ID_HOTKEY);
-    make("BUTTON", "&Kein Kürzel", BUTTON, 526, 63, 88, 26, ID_HOTKEY_CLEAR);
+    make("BUTTON", "&Clear", BUTTON, 526, 63, 88, 26, ID_HOTKEY_CLEAR);
     make("STATIC", "", SS_NOPREFIX, 334, 92, 280, 18, ID_HOTKEY_INFO);
-    // Die Höhe einer Auswahlliste ist die der aufgeklappten Liste.
-    label("&Hauptbildschirm:", 118);
+    // The height of a combo box is that of the opened list.
+    label("Pri&mary display:", 118);
     make("COMBOBOX", "", COMBO, 334, 118, 280, 200, ID_PRIMARY);
     make("STATIC", "", SS_ETCHEDHORZ, 212, 152, 402, 2, -1);
-    label("&Bildschirm:", 164);
+    label("&Display:", 164);
     make("COMBOBOX", "", COMBO, 334, 164, 280, 200, ID_SCREEN);
-    label("&Auflösung:", 194);
+    label("&Resolution:", 194);
     make("COMBOBOX", "", COMBO, 334, 194, 280, 300, ID_RESOLUTION);
-    label("Bild&wiederholrate:", 224);
+    label("Re&fresh rate:", 224);
     make("COMBOBOX", "", COMBO, 334, 224, 280, 300, ID_RATE);
-    label("&Drehung:", 254);
+    label("Or&ientation:", 254);
     make("COMBOBOX", "", COMBO, 334, 254, 280, 200, ID_ROTATION);
     make("STATIC", "", SS_NOPREFIX, 212, 286, 402, 36, ID_SCREEN_INFO);
 
-    make("BUTTON", "Allgemein", GROUP, 12, 334, 616, 70, -1);
-    make("BUTTON", "Nach dem Umschalten „Behalten?“ &fragen, ohne Antwort zurückschalten nach", CHECK, 24, 352, 442, 22, ID_CONFIRM);
-    let seconds = make("EDIT", "", EDIT | ES_NUMBER as u32, 470, 351, 44, 24, ID_SECONDS);
-    make("STATIC", "Sekunden", 0, 520, 355, 90, 18, -1);
-    make("BUTTON", "&Mit Windows starten", CHECK, 24, 376, 300, 22, ID_AUTOSTART);
+    make("BUTTON", "General", GROUP, 12, 334, 616, 70, -1);
+    make("BUTTON", "&Ask “Keep?” after switching and revert if there is no answer within", CHECK, 24, 352, 380, 22, ID_CONFIRM);
+    let seconds = make("EDIT", "", EDIT | ES_NUMBER as u32, 408, 351, 44, 24, ID_SECONDS);
+    make("STATIC", "seconds", 0, 458, 355, 90, 18, -1);
+    make("BUTTON", "Start with &Windows", CHECK, 24, 376, 300, 22, ID_AUTOSTART);
 
-    make("BUTTON", "&JSON-Datei öffnen", BUTTON, 12, 414, 140, 26, ID_JSON);
-    make("BUTTON", "Speichern", DEFAULT_BUTTON, 440, 414, 90, 26, IDOK);
-    make("BUTTON", "Abbrechen", BUTTON, 538, 414, 90, 26, IDCANCEL);
+    make("BUTTON", "Open &JSON file", BUTTON, 12, 414, 140, 26, ID_JSON);
+    make("BUTTON", "Save", DEFAULT_BUTTON, 440, 414, 90, 26, IDOK);
+    make("BUTTON", "Cancel", BUTTON, 538, 414, 90, 26, IDCANCEL);
     unsafe {
         SendMessageW(name, EM_LIMITTEXT, NAME_MAX_CHARS, 0);
         SendMessageW(seconds, EM_LIMITTEXT, 3, 0);
     }
 }
 
-/// Zeigt den Dialog und kehrt erst nach dem Schließen zurück. `Err`, wenn die Datei fehlerhaft
-/// ist oder das Fenster nicht erstellt werden konnte.
+/// Shows the dialog and returns only after it has been closed. `Err` if the file is broken or the
+/// window could not be created.
 ///
-/// Der Aufrufer meldet die eigenen Tastenkürzel vorher ab, sonst kämen sie nicht im Kürzelfeld an.
-/// `hotkey_free` prüft, ob eine Kombination noch frei ist.
-#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` geht nur an Windows
+/// The caller unregisters its own hotkeys first, otherwise they would not reach the hotkey field.
+/// `hotkey_free` checks whether a combination is still available.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` is only passed to Windows
 pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Closed, String> {
     let loaded = profile::load(path)?;
-    // Ohne Bildschirmliste (z. B. Remote-Sitzung) lässt sich alles andere trotzdem bearbeiten.
+    // Without a list of displays (e.g. remote session) everything else can still be edited.
     let screens = apply::screens().unwrap_or_default();
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -662,18 +662,18 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
         wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
         wc.hbrBackground = (COLOR_BTNFACE + 1) as usize as HBRUSH;
         wc.lpszClassName = class.as_ptr();
-        RegisterClassExW(&wc); // schlägt beim zweiten Mal fehl (Klasse existiert) – unschädlich
+        RegisterClassExW(&wc); // fails the second time (class exists) – harmless
         let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_HOTKEY_CLASS };
         InitCommonControlsEx(&icc);
 
-        // Erst unsichtbar mitten auf dem Hauptbildschirm anlegen, damit Windows dessen Skalierung nennt.
+        // First create it invisibly in the middle of the primary display so Windows reports its scaling.
         let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         let ex = WS_EX_DLGMODALFRAME | WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let title = ui::wide(&format!("Einstellungen – {}", ui::APP_TITLE));
+        let title = ui::wide(&format!("Settings – {}", ui::APP_TITLE));
         let dlg = CreateWindowExW(ex, class.as_ptr(), title.as_ptr(), style, sw / 2, sh / 2, 0, 0, owner, null_mut(), hinst, null());
         if dlg.is_null() {
-            return Err("Das Fenster zum Bearbeiten konnte nicht erstellt werden.".into());
+            return Err("The settings window could not be created.".into());
         }
         let dpi = match GetDpiForWindow(dlg) {
             0 => 96,
@@ -726,7 +726,7 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
         let mut msg: MSG = std::mem::zeroed();
         let hotkey_field = GetDlgItem(dlg, ID_HOTKEY);
         while OPEN.get() && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            // Im Kürzelfeld ist z. B. Alt+L eine Eingabe und soll nicht den Knopf „Löschen“ auslösen.
+            // In the hotkey field e.g. Alt+E is input and must not trigger the “Delete” button.
             if msg.message == WM_SYSCHAR && msg.hwnd == hotkey_field {
                 continue;
             }
@@ -736,7 +736,7 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
             }
         }
         if msg.message == WM_QUIT {
-            // Beenden-Wunsch an die äußere Schleife weiterreichen, Fenster nicht liegen lassen.
+            // Pass the quit request on to the outer loop, do not leave the window behind.
             if IsWindow(dlg) != 0 {
                 DestroyWindow(dlg);
             }

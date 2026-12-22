@@ -1,9 +1,9 @@
-//! Zugriff auf die Windows-CCD-API (Connecting and Configuring Displays).
+//! Access to the Windows CCD API (Connecting and Configuring Displays).
 //!
-//! Die Strukturen sind hier selbst deklariert statt aus `windows-sys` genommen: Die Unions und
-//! Bitfelder dort sind umständlich zu benutzen, und das Speicherlayout ist seit Windows 7 fest.
-//! Wir fragen bewusst ohne `QDC_VIRTUAL_MODE_AWARE` ab, damit `mode_info_idx` ein einfacher
-//! Index bleibt.
+//! The structures are declared here instead of being taken from `windows-sys`: the unions and
+//! bit fields there are awkward to use, and the memory layout has been fixed since Windows 7.
+//! We deliberately query without `QDC_VIRTUAL_MODE_AWARE` so that `mode_info_idx` stays a plain
+//! index.
 
 use std::mem::size_of;
 
@@ -76,7 +76,7 @@ pub struct PathInfo {
     pub flags: u32,
 }
 
-/// DISPLAYCONFIG_VIDEO_SIGNAL_INFO (Inhalt eines Ziel-Modus).
+/// DISPLAYCONFIG_VIDEO_SIGNAL_INFO (content of a target mode).
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct VideoSignalInfo {
@@ -91,7 +91,7 @@ pub struct VideoSignalInfo {
     pub scan_line_ordering: u32,
 }
 
-/// DISPLAYCONFIG_SOURCE_MODE (Inhalt eines Quell-Modus): Auflösung und Desktop-Position.
+/// DISPLAYCONFIG_SOURCE_MODE (content of a source mode): resolution and desktop position.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct SourceMode {
@@ -102,8 +102,8 @@ pub struct SourceMode {
     pub y: i32,
 }
 
-/// DISPLAYCONFIG_MODE_INFO. Die Union (Ziel-, Quell- oder Desktop-Modus) ist 48 Byte groß
-/// und 8-Byte-ausgerichtet; Zugriff über die Methoden unten.
+/// DISPLAYCONFIG_MODE_INFO. The union (target, source or desktop mode) is 48 bytes in size
+/// and 8-byte aligned; access it through the methods below.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct ModeInfo {
@@ -116,14 +116,14 @@ pub struct ModeInfo {
 impl ModeInfo {
     pub fn source(id: u32, adapter_id: Luid, mode: SourceMode) -> Self {
         let mut m = ModeInfo { info_type: MODE_SOURCE, id, adapter_id, data: [0; 6] };
-        // SAFETY: SourceMode (20 Byte, Ausrichtung 4) passt in die 48-Byte-Union.
+        // SAFETY: SourceMode (20 bytes, alignment 4) fits into the 48-byte union.
         unsafe { (m.data.as_mut_ptr() as *mut SourceMode).write(mode) };
         m
     }
 
     pub fn target(id: u32, adapter_id: Luid, signal: VideoSignalInfo) -> Self {
         let mut m = ModeInfo { info_type: MODE_TARGET, id, adapter_id, data: [0; 6] };
-        // SAFETY: VideoSignalInfo ist genau 48 Byte groß, Ausrichtung 8.
+        // SAFETY: VideoSignalInfo is exactly 48 bytes in size, alignment 8.
         unsafe { (m.data.as_mut_ptr() as *mut VideoSignalInfo).write(signal) };
         m
     }
@@ -213,7 +213,7 @@ unsafe extern "system" {
     fn DisplayConfigGetDeviceInfo(packet: *mut DeviceInfoHeader) -> i32;
 }
 
-/// Rohe Konfiguration, wie Windows sie liefert und wieder annimmt.
+/// Raw configuration as Windows returns it and accepts it back.
 #[derive(Clone, Debug, Default)]
 pub struct RawConfig {
     pub paths: Vec<PathInfo>,
@@ -221,13 +221,13 @@ pub struct RawConfig {
 }
 
 pub fn query(flags: u32) -> Result<RawConfig, String> {
-    // Die Größen können sich zwischen den beiden Aufrufen ändern (Bildschirm eingesteckt):
-    // dann meldet Windows ERROR_INSUFFICIENT_BUFFER und wir fragen erneut.
+    // The sizes can change between the two calls (display plugged in): Windows then reports
+    // ERROR_INSUFFICIENT_BUFFER and we ask again.
     for _ in 0..5 {
         let (mut np, mut nm) = (0u32, 0u32);
         let rc = unsafe { GetDisplayConfigBufferSizes(flags, &mut np, &mut nm) };
         if rc != ERROR_SUCCESS {
-            return Err(format!("GetDisplayConfigBufferSizes fehlgeschlagen ({})", describe_error(rc)));
+            return Err(format!("GetDisplayConfigBufferSizes failed ({})", describe_error(rc)));
         }
         let mut paths = vec![PathInfo::default(); np as usize];
         let mut modes = vec![ModeInfo::default(); nm as usize];
@@ -245,16 +245,16 @@ pub fn query(flags: u32) -> Result<RawConfig, String> {
             continue;
         }
         if rc != ERROR_SUCCESS {
-            return Err(format!("QueryDisplayConfig fehlgeschlagen ({})", describe_error(rc)));
+            return Err(format!("QueryDisplayConfig failed ({})", describe_error(rc)));
         }
         paths.truncate(np as usize);
         modes.truncate(nm as usize);
         return Ok(RawConfig { paths, modes });
     }
-    Err("QueryDisplayConfig: Konfiguration änderte sich ständig".into())
+    Err("QueryDisplayConfig: the configuration kept changing".into())
 }
 
-/// Gibt den Windows-Fehlercode zurück (0 = Erfolg).
+/// Returns the Windows error code (0 = success).
 pub fn set(paths: &[PathInfo], modes: &[ModeInfo], flags: u32) -> i32 {
     let modes_ptr = if modes.is_empty() { std::ptr::null() } else { modes.as_ptr() };
     unsafe { SetDisplayConfig(paths.len() as u32, paths.as_ptr(), modes.len() as u32, modes_ptr, flags) }
@@ -262,17 +262,17 @@ pub fn set(paths: &[PathInfo], modes: &[ModeInfo], flags: u32) -> i32 {
 
 pub fn describe_error(code: i32) -> String {
     let text = match code {
-        5 => "Zugriff verweigert – z. B. gesperrter Bildschirm oder Remote-Sitzung",
-        31 => "Treiber konnte die Konfiguration nicht setzen",
-        50 => "vom Treiber nicht unterstützt",
-        87 => "ungültige Konfiguration",
-        1610 => "Konfiguration passt nicht zur aktuellen Hardware",
-        _ => "unbekannter Fehler",
+        5 => "access denied – e.g. locked screen or remote session",
+        31 => "the driver could not set the configuration",
+        50 => "not supported by the driver",
+        87 => "invalid configuration",
+        1610 => "the configuration does not fit the current hardware",
+        _ => "unknown error",
     };
-    format!("Fehler {code}: {text}")
+    format!("error {code}: {text}")
 }
 
-/// Feste Merkmale eines angeschlossenen Bildschirms, über die er später wiedererkannt wird.
+/// Fixed properties of a connected display by which it is recognized later.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TargetName {
     pub friendly_name: String,
@@ -304,12 +304,12 @@ pub fn target_name(adapter_id: Luid, target_id: u32) -> Option<TargetName> {
         monitor_friendly_device_name: [0; 64],
         monitor_device_path: [0; 128],
     };
-    // Zeiger aus dem ganzen Paket ableiten, nicht aus `header`: Windows schreibt das ganze Paket.
+    // Derive the pointer from the whole packet, not from `header`: Windows writes the whole packet.
     let rc = unsafe { DisplayConfigGetDeviceInfo((&mut packet as *mut TargetDeviceName).cast()) };
     if rc != ERROR_SUCCESS {
         return None;
     }
-    // Ohne edidIdsValid sind Hersteller/Produkt laut Doku bedeutungslos: dann als „keine EDID“ führen.
+    // Without edidIdsValid, manufacturer/product are meaningless per the docs: treat as “no EDID”.
     let edid_valid = packet.flags & TARGET_FLAG_EDID_IDS_VALID != 0;
     Some(TargetName {
         friendly_name: wide_to_string(&packet.monitor_friendly_device_name),
@@ -335,7 +335,7 @@ pub fn adapter_path(adapter_id: Luid) -> Option<String> {
     (rc == ERROR_SUCCESS).then(|| wide_to_string(&packet.adapter_device_path))
 }
 
-/// GDI-Name einer aktiven Quelle (z. B. `\\.\DISPLAY1`), nullterminiert für EnumDisplaySettings.
+/// GDI name of an active source (e.g. `\\.\DISPLAY1`), null-terminated for EnumDisplaySettings.
 pub fn source_gdi_name(adapter_id: Luid, source_id: u32) -> Option<[u16; 32]> {
     let mut packet = SourceDeviceName {
         header: DeviceInfoHeader {
@@ -350,7 +350,7 @@ pub fn source_gdi_name(adapter_id: Luid, source_id: u32) -> Option<[u16; 32]> {
     (rc == ERROR_SUCCESS).then_some(packet.gdi_device_name)
 }
 
-/// Bevorzugter Modus laut Bildschirm (Breite, Höhe, Rate); auch für abgeschaltete Bildschirme.
+/// Preferred mode reported by the display (width, height, rate); also for displays that are off.
 pub fn preferred_mode(adapter_id: Luid, target_id: u32) -> Option<(u32, u32, Rational)> {
     let mut packet = TargetPreferredMode {
         header: DeviceInfoHeader {
@@ -368,7 +368,7 @@ pub fn preferred_mode(adapter_id: Luid, target_id: u32) -> Option<(u32, u32, Rat
         .then_some((packet.width, packet.height, packet.signal.v_sync_freq))
 }
 
-/// Lesbarer Name des Anschlusses (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY).
+/// Readable name of the connector (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY).
 pub fn output_technology_name(tech: u32) -> &'static str {
     match tech {
         0 => "VGA",
@@ -376,15 +376,15 @@ pub fn output_technology_name(tech: u32) -> &'static str {
         5 => "HDMI",
         6 => "LVDS",
         10 => "DisplayPort",
-        11 => "DisplayPort (eingebettet)",
+        11 => "DisplayPort (embedded)",
         12 => "UDI",
-        13 => "UDI (eingebettet)",
+        13 => "UDI (embedded)",
         15 => "Miracast",
-        16 => "Indirekt (kabelgebunden)",
-        17 => "Indirekt (virtuell)",
-        18 => "DisplayPort über USB",
-        0x8000_0000 => "intern",
-        _ => "sonstiger Anschluss",
+        16 => "Indirect (wired)",
+        17 => "Indirect (virtual)",
+        18 => "DisplayPort over USB",
+        0x8000_0000 => "internal",
+        _ => "other connector",
     }
 }
 
@@ -393,13 +393,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn modus_union_hin_und_zurueck() {
+    fn mode_union_round_trip() {
         let luid = Luid { low: 7, high: -1 };
         let src = SourceMode { width: 2560, height: 1080, pixel_format: 4, x: -2560, y: 10 };
         let m = ModeInfo::source(3, luid, src);
         assert_eq!((m.info_type, m.id, m.adapter_id), (MODE_SOURCE, 3, luid));
         assert_eq!(m.as_source(), Some(src));
-        assert_eq!(m.as_target(), None, "ein Quell-Modus ist kein Ziel-Modus");
+        assert_eq!(m.as_target(), None, "a source mode is not a target mode");
 
         let sig = VideoSignalInfo { pixel_rate: 594_000_000, active_cx: 3840, active_cy: 2160, ..Default::default() };
         let t = ModeInfo::target(9, luid, sig);

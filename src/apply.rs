@@ -1,7 +1,7 @@
-//! Profil ↔ aktuelle Hardware: Bildschirme wiedererkennen, Konfiguration bauen und anwenden.
+//! Profile ↔ current hardware: recognize displays, build a configuration and apply it.
 //!
-//! Die Zuordnung (`assign`, `build`, `profile_matches`, Rückfallstufen) ist rein und ohne
-//! Windows testbar; `capture`, `available_targets`, `apply` und `revert` sprechen mit Windows.
+//! The matching logic (`assign`, `build`, `profile_matches`, the fallbacks) is pure and testable
+//! without Windows; `capture`, `available_targets`, `apply` and `revert` talk to Windows.
 
 use crate::ccd::{self, Luid, ModeInfo, PathInfo, PathSourceInfo, PathTargetInfo, RawConfig, Rational, SourceMode, VideoSignalInfo};
 use crate::edit::ModeOption;
@@ -9,15 +9,15 @@ use crate::profile::{DisplayMode, MonitorId, Profile, ProfileDisplay, Signal};
 use std::fmt;
 use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, EnumDisplaySettingsExW};
 
-/// Ein Bildschirm, den Windows gerade ansteuern könnte (angeschlossen und erkannt).
+/// A display Windows could drive right now (connected and detected).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub monitor: MonitorId,
     pub adapter_id: Luid,
     pub adapter_path: String,
     pub target_id: u32,
-    /// Quellen (Ausgänge der Grafikkarte), die dieses Ziel ansteuern können.
-    /// Leer = unbekannt, dann wird die gespeicherte Quelle ungeprüft benutzt.
+    /// Sources (outputs of the graphics card) that can drive this target.
+    /// Empty = unknown; the saved source is then used unchecked.
     pub sources: Vec<u32>,
 }
 
@@ -32,23 +32,23 @@ pub enum BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BuildError::EmptyProfile(p) => write!(f, "Profil „{p}“ enthält keinen Bildschirm."),
+            BuildError::EmptyProfile(p) => write!(f, "Profile “{p}” contains no display."),
             BuildError::Missing(m) => {
-                write!(f, "Bildschirm „{m}“ nicht gefunden – ist er angeschlossen und eingeschaltet?")
+                write!(f, "Display “{m}” not found – is it connected and switched on?")
             }
             BuildError::Ambiguous(m) => write!(
                 f,
-                "Bildschirm „{m}“ ist nicht eindeutig (mehrere gleiche Geräte). Profil bitte neu speichern."
+                "Display “{m}” is ambiguous (several identical devices). Please save the profile again."
             ),
             BuildError::NoSource(m) => {
-                write!(f, "Für Bildschirm „{m}“ ist kein Grafikkarten-Ausgang mehr frei.")
+                write!(f, "No free graphics card output left for display “{m}”.")
             }
         }
     }
 }
 
 fn display_name(m: &MonitorId) -> String {
-    if m.name.is_empty() { "Unbenannter Bildschirm".into() } else { m.name.clone() }
+    if m.name.is_empty() { "Unnamed display".into() } else { m.name.clone() }
 }
 
 fn has_edid(m: &MonitorId) -> bool {
@@ -59,13 +59,13 @@ fn same_edid(a: &MonitorId, b: &MonitorId) -> bool {
     has_edid(a) && a.edid_manufacturer == b.edid_manufacturer && a.edid_product == b.edid_product
 }
 
-/// Ordnet jedem gesuchten Bildschirm einen Kandidaten zu (Ergebnis: Index je Eintrag).
-/// Drei Durchgänge über *alle* Einträge, damit ein früher Eintrag über einen losen Treffer
-/// nicht den Bildschirm wegnimmt, der für einen späteren genau gepasst hätte:
-/// 1. gleicher Gerätepfad,
-/// 2. gleiche EDID + gleicher Anschluss, wenn eindeutig,
-/// 3. gleiche EDID allein, wenn eindeutig – bei baugleichen Bildschirmen wird lieber
-///    abgebrochen als geraten.
+/// Assigns a candidate to each wanted display (result: one index per entry).
+/// Three passes over *all* entries, so that an early entry with a loose match does not take
+/// away the display that would have been an exact match for a later one:
+/// 1. same device path,
+/// 2. same EDID + same connector, if unique,
+/// 3. same EDID alone, if unique – with identical displays it is better to stop
+///    than to guess.
 pub fn assign(wants: &[&MonitorId], candidates: &[&MonitorId]) -> Result<Vec<usize>, BuildError> {
     let mut result: Vec<Option<usize>> = vec![None; wants.len()];
     let mut used = vec![false; candidates.len()];
@@ -104,7 +104,7 @@ pub fn assign(wants: &[&MonitorId], candidates: &[&MonitorId]) -> Result<Vec<usi
                 }
                 0 => {}
                 _ if !strict => return Err(BuildError::Ambiguous(display_name(want))),
-                _ => {} // im lockeren Durchgang nochmals versuchen
+                _ => {} // try again in the looser pass
             }
         }
     }
@@ -146,10 +146,10 @@ fn from_video_signal(v: &VideoSignalInfo) -> Signal {
     }
 }
 
-/// Baut aus Profil und aktuell verfügbaren Bildschirmen eine Konfiguration für SetDisplayConfig.
-/// Die Adapter-LUID kommt vom aktuell gefundenen Bildschirm und wird überall eingesetzt:
-/// in Quelle und Ziel jedes Pfads und in jedem Modus. Nicht aufgeführte Bildschirme bleiben
-/// aus der Konfiguration heraus und werden damit abgeschaltet.
+/// Builds a configuration for SetDisplayConfig from a profile and the currently available displays.
+/// The adapter LUID comes from the display found now and is used everywhere: in the source and
+/// target of every path and in every mode. Displays that are not listed stay out of the
+/// configuration and are therefore switched off.
 pub fn build(profile: &Profile, targets: &[Target]) -> Result<RawConfig, BuildError> {
     if profile.displays.is_empty() {
         return Err(BuildError::EmptyProfile(profile.name.clone()));
@@ -159,12 +159,12 @@ pub fn build(profile: &Profile, targets: &[Target]) -> Result<RawConfig, BuildEr
     let assigned = assign(&wants, &candidates)?;
 
     let mut out = RawConfig::default();
-    // Gespeicherte Quelle (alter Adapter, alte Quell-Nummer, neuer Adapter) → vergebene Quelle.
-    // So bleibt ein gewollter Klon ein Klon, aber zwei Einträge, die früher an verschiedenen
-    // Adaptern zufällig dieselbe Nummer hatten, werden nicht versehentlich zusammengelegt.
+    // Saved source (old adapter, old source number, new adapter) → assigned source.
+    // An intended clone stays a clone, but two entries that happened to have the same number on
+    // different adapters are not merged by accident.
     let mut source_map: Vec<((&str, u32, Luid), u32)> = Vec::new();
     let mut taken: Vec<(Luid, u32)> = Vec::new();
-    // Bei Klonen (zwei Ziele, eine Quelle) darf jeder Quell-Modus nur einmal vorkommen.
+    // With clones (two targets, one source) each source mode may appear only once.
     let mut source_modes: Vec<((Luid, u32), u32)> = Vec::new();
 
     for (d, &ti) in profile.displays.iter().zip(&assigned) {
@@ -232,9 +232,9 @@ pub fn build(profile: &Profile, targets: &[Target]) -> Result<RawConfig, BuildEr
     Ok(out)
 }
 
-/// Rückfallstufe 1: Ziel-Modi (Signal-Timing) weglassen, Quell-Modi behalten.
-/// Auflösung und Anordnung – und damit der Hauptbildschirm – bleiben erhalten; Windows wählt
-/// nur das Timing bzw. die Bildwiederholrate selbst.
+/// Fallback 1: drop the target modes (signal timing), keep the source modes.
+/// Resolution and arrangement – and with them the primary display – are preserved; Windows only
+/// chooses the timing and refresh rate itself.
 pub fn without_target_modes(cfg: &RawConfig) -> RawConfig {
     let mut new_index = vec![ccd::MODE_IDX_INVALID; cfg.modes.len()];
     let mut modes = Vec::new();
@@ -254,8 +254,8 @@ pub fn without_target_modes(cfg: &RawConfig) -> RawConfig {
     RawConfig { paths, modes }
 }
 
-/// Rückfallstufe 2: ganz ohne Modi. Windows wählt Auflösung und Anordnung selbst; welcher
-/// Bildschirm Hauptbildschirm wird, ist dann nicht garantiert.
+/// Fallback 2: no modes at all. Windows chooses resolution and arrangement itself; which display
+/// becomes the primary one is then not guaranteed.
 pub fn without_modes(cfg: &RawConfig) -> RawConfig {
     let mut paths = cfg.paths.clone();
     for p in &mut paths {
@@ -266,14 +266,14 @@ pub fn without_modes(cfg: &RawConfig) -> RawConfig {
     RawConfig { paths, modes: Vec::new() }
 }
 
-/// Toleranz beim Vergleich der Bildwiederholrate: 59,94 und 60 Hz gelten als gleich,
-/// 60 und 120 Hz nicht.
+/// Tolerance when comparing refresh rates: 59.94 and 60 Hz count as equal,
+/// 60 and 120 Hz do not.
 const REFRESH_TOLERANCE_HZ: f64 = 0.5;
-/// Ohne gespeichertes Timing (Rate im Dialog gewählt) kennt das Profil nur ganze Hz, wie Windows
-/// sie auflistet: „143“ kann 143,98 Hz sein.
+/// Without saved timing (rate chosen in the dialog) the profile only knows whole Hz, as listed by
+/// Windows: “143” can be 143.98 Hz.
 const REFRESH_TOLERANCE_CHOSEN_HZ: f64 = 0.999;
 
-/// Ist das Profil gerade aktiv? Gleiche Bildschirme, Positionen, Auflösungen und Hz.
+/// Is the profile active right now? Same displays, positions, resolutions and Hz.
 pub fn profile_matches(profile: &Profile, current: &[ProfileDisplay]) -> bool {
     if profile.displays.is_empty() || profile.displays.len() != current.len() {
         return false;
@@ -291,7 +291,7 @@ pub fn profile_matches(profile: &Profile, current: &[ProfileDisplay]) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ab hier mit Windows-Aufrufen.
+// Windows calls from here on.
 
 fn monitor_id(name: ccd::TargetName) -> MonitorId {
     MonitorId {
@@ -304,9 +304,9 @@ fn monitor_id(name: ccd::TargetName) -> MonitorId {
     }
 }
 
-/// Liest die aktiven Bildschirme samt Einstellungen (Grundlage für „Profil speichern“).
-/// Konnte Windows einen Bildschirm nicht benennen oder fehlt sein Modus, bleibt die
-/// Kennung bzw. die Auflösung leer; `commands::save_current` lehnt so etwas ab.
+/// Reads the active displays and their settings (basis for “Save as profile”).
+/// If Windows could not name a display or its mode is missing, the identifier or the resolution
+/// stays empty; `commands::save_current` rejects such captures.
 pub fn capture(active: &RawConfig) -> Vec<ProfileDisplay> {
     let mut out = Vec::new();
     for p in active.paths.iter().filter(|p| p.flags & ccd::PATH_ACTIVE != 0) {
@@ -333,13 +333,13 @@ pub fn capture(active: &RawConfig) -> Vec<ProfileDisplay> {
             },
         });
     }
-    // Hauptbildschirm zuerst, dann von links nach rechts: stabile Reihenfolge in der Datei.
+    // Primary display first, then left to right: stable order in the file.
     out.sort_by_key(|d| (!d.mode.is_primary(), d.mode.x, d.mode.y));
     out
 }
 
-/// Alle Bildschirme, die Windows gerade ansteuern könnte (auch die derzeit abgeschalteten),
-/// mit den Quellen, die sie jeweils ansteuern können.
+/// All displays Windows could drive right now (including those currently switched off),
+/// with the sources that can drive each of them.
 pub fn available_targets(all: &RawConfig) -> Vec<Target> {
     let mut out: Vec<Target> = Vec::new();
     for p in all.paths.iter().filter(|p| p.target.target_available != 0) {
@@ -366,13 +366,13 @@ pub fn current_displays() -> Result<Vec<ProfileDisplay>, String> {
     Ok(capture(&ccd::query(ccd::QDC_ONLY_ACTIVE_PATHS)?))
 }
 
-/// Ein angeschlossener Bildschirm und was man an ihm einstellen kann (für den Dialog).
+/// A connected display and what can be configured on it (for the dialog).
 #[derive(Clone, Debug)]
 pub struct Screen {
     pub monitor: MonitorId,
     pub active: bool,
-    /// Bei aktiven Bildschirmen alle Modi laut Treiber. Für abgeschaltete nennt Windows nur
-    /// den bevorzugten Modus.
+    /// For active displays all modes reported by the driver. For displays that are switched off,
+    /// Windows only reports the preferred mode.
     pub modes: Vec<ModeOption>,
 }
 
@@ -389,7 +389,7 @@ pub fn screens() -> Result<Vec<Screen>, String> {
             if modes.is_empty()
                 && let Some((width, height, rate)) = ccd::preferred_mode(t.adapter_id, t.target_id)
             {
-                // 0/0 heißt für Windows „Rate selbst wählen“; andere Werte mit 0 sind nicht vorgesehen.
+                // 0/0 tells Windows to choose the rate itself; other values containing 0 are not intended.
                 let rate = if rate.num == 0 { Rational::default() } else { rate };
                 modes.push(ModeOption { width, height, refresh_num: rate.num, refresh_den: rate.den });
             }
@@ -398,7 +398,7 @@ pub fn screens() -> Result<Vec<Screen>, String> {
         .collect())
 }
 
-/// Vom Treiber angebotene Modi einer aktiven Quelle, ohne Drehung, Zeilensprung und Kleinstformate.
+/// Modes the driver offers for an active source, excluding rotated, interlaced and tiny ones.
 fn driver_modes(gdi_name: &[u16; 32]) -> Vec<ModeOption> {
     const DM_INTERLACED: u32 = 0x2;
     let mut out: Vec<ModeOption> = Vec::new();
@@ -408,9 +408,9 @@ fn driver_modes(gdi_name: &[u16; 32]) -> Vec<ModeOption> {
         if unsafe { EnumDisplaySettingsExW(gdi_name.as_ptr(), i, &mut dm, 0) } == 0 {
             break;
         }
-        // SAFETY: Bei Bildschirmen sind in beiden Unions die Anzeige-Felder gültig.
+        // SAFETY: For displays, the display fields are the valid ones in both unions.
         let (orientation, flags) = unsafe { (dm.Anonymous1.Anonymous2.dmDisplayOrientation, dm.Anonymous2.dmDisplayFlags) };
-        // Geliefert werden die Modi in der aktuellen Drehung (0–3 im Uhrzeigersinn, ungerade = hochkant).
+        // Modes are reported in the current rotation (0–3 clockwise, odd = portrait).
         let (w, h) = if orientation % 2 == 1 {
             (dm.dmPelsHeight, dm.dmPelsWidth)
         } else {
@@ -427,13 +427,13 @@ fn driver_modes(gdi_name: &[u16; 32]) -> Vec<ModeOption> {
     out
 }
 
-/// Sucht zu jedem Bildschirm des Profils den angeschlossenen; `None` = gerade nicht gefunden.
+/// Finds the connected display for each display of the profile; `None` = not found right now.
 pub fn match_screens<'a>(profile: &Profile, screens: &'a [Screen]) -> Vec<Option<&'a Screen>> {
     let wants: Vec<&MonitorId> = profile.displays.iter().map(|d| &d.monitor).collect();
     let candidates: Vec<&MonitorId> = screens.iter().map(|s| &s.monitor).collect();
     match assign(&wants, &candidates) {
         Ok(found) => found.into_iter().map(|i| Some(&screens[i])).collect(),
-        // Fehlt einer, die übrigen trotzdem einzeln zuordnen.
+        // If one is missing, still match the others individually.
         Err(_) => wants.iter().map(|w| assign(&[w], &candidates).ok().map(|f| &screens[f[0]])).collect(),
     }
 }
@@ -442,9 +442,9 @@ pub fn match_screens<'a>(profile: &Profile, screens: &'a [Screen]) -> Vec<Option
 pub enum Outcome {
     AlreadyActive,
     Applied,
-    /// Das gespeicherte Timing passte nicht; Windows hat die Bildwiederholrate gewählt.
+    /// The saved timing did not fit; Windows chose the refresh rate.
     AppliedWithWindowsTiming,
-    /// Auch die Auflösung passte nicht; Windows hat Auflösung und Anordnung gewählt.
+    /// The resolution did not fit either; Windows chose resolution and arrangement.
     AppliedWithWindowsModes,
 }
 
@@ -452,7 +452,7 @@ const APPLY_FLAGS: u32 =
     ccd::SDC_APPLY | ccd::SDC_USE_SUPPLIED_DISPLAY_CONFIG | ccd::SDC_SAVE_TO_DATABASE | ccd::SDC_ALLOW_CHANGES;
 const VALIDATE_FLAGS: u32 = ccd::SDC_VALIDATE | ccd::SDC_USE_SUPPLIED_DISPLAY_CONFIG | ccd::SDC_ALLOW_CHANGES;
 
-/// Wendet das Profil an. Gibt zusätzlich die vorherige Konfiguration zurück (für „Zurück“).
+/// Applies the profile. Also returns the previous configuration (for “revert”).
 pub fn apply(profile: &Profile) -> Result<(Outcome, RawConfig), String> {
     let previous = ccd::query(ccd::QDC_ONLY_ACTIVE_PATHS)?;
     if profile_matches(profile, &capture(&previous)) {
@@ -461,7 +461,7 @@ pub fn apply(profile: &Profile) -> Result<(Outcome, RawConfig), String> {
     let all = ccd::query(ccd::QDC_ALL_PATHS)?;
     let full = build(profile, &available_targets(&all)).map_err(|e| e.to_string())?;
 
-    // Gestuft: erst exakt, dann ohne Timing, zuletzt ganz ohne Modi.
+    // In stages: first exact, then without timing, finally without any modes.
     let stages = [
         (Outcome::Applied, full.clone()),
         (Outcome::AppliedWithWindowsTiming, without_target_modes(&full)),
@@ -478,19 +478,19 @@ pub fn apply(profile: &Profile) -> Result<(Outcome, RawConfig), String> {
         }
     }
     if last_error == 0 {
-        // Keine Stufe hat die Prüfung bestanden: letzte Stufe trotzdem versuchen, um eine
-        // aussagekräftige Fehlermeldung von Windows zu bekommen.
+        // No stage passed validation: try the last one anyway to get a meaningful error
+        // message from Windows.
         let cfg = without_modes(&full);
         match ccd::set(&cfg.paths, &cfg.modes, APPLY_FLAGS) {
             0 => return Ok((Outcome::AppliedWithWindowsModes, previous)),
             rc => last_error = rc,
         }
     }
-    Err(format!("Windows hat das Profil „{}“ abgelehnt ({}).", profile.name, ccd::describe_error(last_error)))
+    Err(format!("Windows rejected the profile “{}” ({}).", profile.name, ccd::describe_error(last_error)))
 }
 
-/// Im Dialog gewählte Modi haben kein gespeichertes Timing. Dann ist die Rate für Windows nur ein
-/// Wunsch, den es stillschweigend ändern darf – deshalb nachsehen, was wirklich eingestellt ist.
+/// Modes chosen in the dialog have no saved timing. To Windows the rate is then only a wish that
+/// it may silently change – so check what has actually been set.
 fn checked_outcome(profile: &Profile, outcome: Outcome) -> Outcome {
     if outcome != Outcome::Applied || profile.displays.iter().all(|d| d.mode.signal.is_some()) {
         return outcome;
@@ -509,11 +509,11 @@ fn outcome_for(profile: &Profile, current: &[ProfileDisplay]) -> Outcome {
     if profile_matches(&any_rate, current) { Outcome::AppliedWithWindowsTiming } else { Outcome::AppliedWithWindowsModes }
 }
 
-/// Stellt eine mit `apply` gesicherte Konfiguration wieder her (gleiche Sitzung, LUIDs gültig).
+/// Restores a configuration saved by `apply` (same session, LUIDs still valid).
 pub fn revert(previous: &RawConfig) -> Result<(), String> {
     match ccd::set(&previous.paths, &previous.modes, APPLY_FLAGS) {
         0 => Ok(()),
-        rc => Err(format!("Zurückschalten fehlgeschlagen ({}).", ccd::describe_error(rc))),
+        rc => Err(format!("Reverting failed ({}).", ccd::describe_error(rc))),
     }
 }
 
@@ -569,13 +569,13 @@ mod tests {
     fn monitor_dell() -> MonitorId { monitor("DELL U2720Q", r"\\?\DISPLAY#DEL0002#UID2", (0xac10, 2), 2) }
 
     #[test]
-    fn luid_wird_in_pfaden_und_modi_neu_gesetzt() {
-        // Profil wurde mit einer anderen LUID gespeichert; die zählt nicht, nur der Bildschirm.
+    fn luid_is_replaced_in_paths_and_modes() {
+        // The profile was saved with a different LUID; only the display matters, not the LUID.
         let p = profile("TV", vec![display(tv(), 1, 0)]);
         let targets = vec![target(monitor_dell(), 777, 10, &[0, 1]), target(tv(), 777, 20, &[0, 1])];
         let cfg = build(&p, &targets).unwrap();
 
-        assert_eq!(cfg.paths.len(), 1, "der nicht benötigte Bildschirm ist nicht enthalten");
+        assert_eq!(cfg.paths.len(), 1, "the unneeded display is not included");
         let path = &cfg.paths[0];
         let luid = Luid { low: 777, high: 0 };
         assert_eq!(path.source.adapter_id, luid);
@@ -593,130 +593,130 @@ mod tests {
     }
 
     #[test]
-    fn fehlender_bildschirm_bricht_ab() {
+    fn missing_display_aborts() {
         let p = profile("TV", vec![display(tv(), 1, 0)]);
         let targets = vec![target(monitor_dell(), 1, 10, &[0, 1])];
         assert_eq!(build(&p, &targets).unwrap_err(), BuildError::Missing("LG TV".into()));
-        // Positivkontrolle: mit eingeschaltetem TV klappt es.
+        // Positive control: it works with the TV switched on.
         assert!(build(&p, &[target(monitor_dell(), 1, 10, &[0, 1]), target(tv(), 1, 20, &[0, 1])]).is_ok());
     }
 
     #[test]
-    fn anderer_anschluss_wird_ueber_edid_erkannt() {
+    fn different_connector_is_recognized_by_edid() {
         let mut moved = tv();
         moved.device_path = r"\\?\DISPLAY#GSM0001#UID9".into();
         moved.connector_instance = 3;
         assert_eq!(assign(&[&tv()], &[&monitor_dell(), &moved]), Ok(vec![1]));
-        // Gegenprobe: andere EDID wird nicht als derselbe Bildschirm genommen.
+        // Counter-check: a different EDID is not taken for the same display.
         moved.edid_product = 99;
         assert_eq!(assign(&[&tv()], &[&monitor_dell(), &moved]), Err(BuildError::Missing("LG TV".into())));
     }
 
     #[test]
-    fn ohne_gueltige_edid_nur_ueber_geraetepfad() {
+    fn without_valid_edid_only_the_device_path_counts() {
         let mut no_edid = tv();
         no_edid.edid_manufacturer = 0;
         no_edid.edid_product = 0;
         let mut other_path = no_edid.clone();
-        other_path.device_path = "anders".into();
+        other_path.device_path = "other".into();
         assert_eq!(assign(&[&no_edid], &[&other_path]), Err(BuildError::Missing("LG TV".into())));
         assert_eq!(assign(&[&no_edid], &[&no_edid]), Ok(vec![0]));
     }
 
     #[test]
-    fn baugleiche_bildschirme_ohne_pfad_sind_mehrdeutig() {
+    fn identical_displays_without_path_are_ambiguous() {
         let mut a = tv();
-        a.device_path = "anders-a".into();
+        a.device_path = "other-a".into();
         a.connector_instance = 5;
         let mut b = tv();
-        b.device_path = "anders-b".into();
+        b.device_path = "other-b".into();
         b.connector_instance = 6;
         assert_eq!(assign(&[&tv()], &[&a, &b]), Err(BuildError::Ambiguous("LG TV".into())));
-        // Gegenprobe: mit passendem Gerätepfad ist es eindeutig.
+        // Counter-check: with a matching device path it is unique.
         let mut c = tv();
         c.connector_instance = 6;
         assert_eq!(assign(&[&tv()], &[&a, &c]), Ok(vec![1]));
     }
 
     #[test]
-    fn zuordnung_ist_nicht_gierig() {
-        // Zwei baugleiche Bildschirme X und Y. X wurde umgesteckt (neuer Pfad, neuer Anschluss),
-        // Y steckt noch am alten Platz. X steht im Profil zuerst – Y muss trotzdem zuerst seinen
-        // Pfad bekommen, danach ist X eindeutig.
-        let x = monitor("X", "pfad-x", (1, 1), 1);
-        let y = monitor("Y", "pfad-y", (1, 1), 2);
+    fn assignment_is_not_greedy() {
+        // Two identical displays X and Y. X was plugged in elsewhere (new path, new connector),
+        // Y is still in its old place. X comes first in the profile – Y must still get its path
+        // first, after which X is unique.
+        let x = monitor("X", "path-x", (1, 1), 1);
+        let y = monitor("Y", "path-y", (1, 1), 2);
         let mut x_now = x.clone();
-        x_now.device_path = "pfad-x-neu".into();
+        x_now.device_path = "path-x-new".into();
         x_now.connector_instance = 7;
         assert_eq!(assign(&[&x, &y], &[&y, &x_now]), Ok(vec![1, 0]));
     }
 
     #[test]
-    fn vergebene_bildschirme_werden_nicht_doppelt_genutzt() {
+    fn assigned_displays_are_not_used_twice() {
         assert_eq!(assign(&[&tv(), &tv()], &[&tv()]), Err(BuildError::Missing("LG TV".into())));
-        // Positivkontrolle
+        // Positive control
         assert_eq!(assign(&[&tv()], &[&tv()]), Ok(vec![0]));
     }
 
     #[test]
-    fn klon_nutzt_einen_quell_modus() {
-        let p = profile("Klon", vec![display(tv(), 0, 0), display(monitor_dell(), 0, 0)]);
+    fn clone_uses_a_single_source_mode() {
+        let p = profile("Clone", vec![display(tv(), 0, 0), display(monitor_dell(), 0, 0)]);
         let targets = [target(monitor_dell(), 1, 10, &[0, 1]), target(tv(), 1, 20, &[0, 1])];
         let cfg = build(&p, &targets).unwrap();
         assert_eq!(cfg.paths.len(), 2);
         assert_eq!(cfg.paths[0].source.mode_info_idx, cfg.paths[1].source.mode_info_idx);
         assert_eq!(cfg.modes.len(), 3);
-        // Gegenprobe: verschiedene Quellen ergeben getrennte Quell-Modi.
-        let p = profile("Erweitert", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
+        // Counter-check: different sources result in separate source modes.
+        let p = profile("Extended", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
         let cfg = build(&p, &targets).unwrap();
         assert_ne!(cfg.paths[0].source.mode_info_idx, cfg.paths[1].source.mode_info_idx);
         assert_eq!(cfg.modes.len(), 4);
     }
 
     #[test]
-    fn ungueltige_quelle_wird_ersetzt() {
-        // Gespeichert mit Quelle 3, die es am jetzigen Adapter für dieses Ziel nicht gibt.
+    fn invalid_source_is_replaced() {
+        // Saved with source 3, which the current adapter does not offer for this target.
         let p = profile("TV", vec![display(tv(), 3, 0)]);
         let cfg = build(&p, &[target(tv(), 1, 20, &[0, 1])]).unwrap();
         assert_eq!(cfg.paths[0].source.id, 0);
         assert_eq!(cfg.modes[cfg.paths[0].source.mode_info_idx as usize].id, 0);
-        // Gegenprobe: eine gültige gespeicherte Quelle bleibt.
+        // Counter-check: a valid saved source is kept.
         let p = profile("TV", vec![display(tv(), 1, 0)]);
         assert_eq!(build(&p, &[target(tv(), 1, 20, &[0, 1])]).unwrap().paths[0].source.id, 1);
     }
 
     #[test]
-    fn gleiche_quellnummer_verschiedener_adapter_wird_kein_klon() {
-        // Beide hatten früher Quelle 0, aber an verschiedenen Grafikkarten; jetzt hängen beide
-        // an derselben: sie brauchen verschiedene Quellen.
+    fn same_source_number_on_different_adapters_is_no_clone() {
+        // Both used to have source 0, but on different graphics cards; now both are connected to
+        // the same one: they need different sources.
         let mut a = display(tv(), 0, 0);
         a.adapter_path = "GPU-A".into();
         let mut b = display(monitor_dell(), 0, 1920);
         b.adapter_path = "GPU-B".into();
-        let cfg = build(&profile("Beide", vec![a, b]), &[target(tv(), 1, 20, &[0, 1]), target(monitor_dell(), 1, 10, &[0, 1])])
+        let cfg = build(&profile("Both", vec![a, b]), &[target(tv(), 1, 20, &[0, 1]), target(monitor_dell(), 1, 10, &[0, 1])])
             .unwrap();
         assert_ne!(cfg.paths[0].source.id, cfg.paths[1].source.id);
-        // Gibt es keinen freien Ausgang mehr, kommt eine klare Fehlermeldung.
+        // If there is no free output left, there is a clear error message.
         let mut a = display(tv(), 0, 0);
         a.adapter_path = "GPU-A".into();
         let mut b = display(monitor_dell(), 0, 1920);
         b.adapter_path = "GPU-B".into();
         assert_eq!(
-            build(&profile("Beide", vec![a, b]), &[target(tv(), 1, 20, &[0]), target(monitor_dell(), 1, 10, &[0])]).unwrap_err(),
+            build(&profile("Both", vec![a, b]), &[target(tv(), 1, 20, &[0]), target(monitor_dell(), 1, 10, &[0])]).unwrap_err(),
             BuildError::NoSource("DELL U2720Q".into())
         );
     }
 
     #[test]
-    fn rueckfall_ohne_timing_behaelt_aufloesung_und_position() {
-        let p = profile("Beide", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
+    fn fallback_without_timing_keeps_resolution_and_position() {
+        let p = profile("Both", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
         let full = build(&p, &[target(tv(), 1, 20, &[0, 1]), target(monitor_dell(), 1, 10, &[0, 1])]).unwrap();
         let fb = without_target_modes(&full);
         assert_eq!(fb.modes.len(), 2);
         assert!(fb.modes.iter().all(|m| m.info_type == ccd::MODE_SOURCE));
         for (path, orig) in fb.paths.iter().zip(&full.paths) {
             assert_eq!(path.target.mode_info_idx, ccd::MODE_IDX_INVALID);
-            // Neu nummerierter Index zeigt auf denselben Quell-Modus wie vorher.
+            // The renumbered index points to the same source mode as before.
             assert_eq!(
                 fb.modes[path.source.mode_info_idx as usize].as_source(),
                 full.modes[orig.source.mode_info_idx as usize].as_source()
@@ -726,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn rueckfall_ohne_modi() {
+    fn fallback_without_modes() {
         let p = profile("TV", vec![display(tv(), 1, 0)]);
         let fb = without_modes(&build(&p, &[target(tv(), 1, 20, &[0, 1])]).unwrap());
         assert!(fb.modes.is_empty());
@@ -736,32 +736,32 @@ mod tests {
     }
 
     #[test]
-    fn leeres_profil_ist_ein_fehler() {
-        assert_eq!(build(&profile("Leer", vec![]), &[]).unwrap_err(), BuildError::EmptyProfile("Leer".into()));
+    fn empty_profile_is_an_error() {
+        assert_eq!(build(&profile("Empty", vec![]), &[]).unwrap_err(), BuildError::EmptyProfile("Empty".into()));
     }
 
     #[test]
-    fn aktives_profil_wird_erkannt() {
+    fn active_profile_is_recognized() {
         let tv_only = profile("TV", vec![display(tv(), 1, 0)]);
         let mon_only = profile("Monitor", vec![display(monitor_dell(), 0, 0)]);
         let current = vec![display(tv(), 1, 0)];
         assert!(profile_matches(&tv_only, &current));
         assert!(!profile_matches(&mon_only, &current));
-        // Gleicher Bildschirm, aber andere Auflösung: nicht aktiv.
+        // Same display but a different resolution: not active.
         let mut other_res = display(tv(), 1, 0);
         other_res.mode.width = 3840;
         assert!(!profile_matches(&tv_only, &[other_res]));
-        // Zusätzlich ein zweiter Bildschirm an: nicht aktiv.
+        // A second display is on as well: not active.
         assert!(!profile_matches(&tv_only, &[display(tv(), 1, 0), display(monitor_dell(), 0, 1920)]));
     }
 
     #[test]
-    fn bildwiederholrate_zaehlt_beim_vergleich() {
+    fn refresh_rate_matters_when_comparing() {
         let tv60 = profile("TV 60", vec![display(tv(), 1, 0)]);
         let mut at120 = display(tv(), 1, 0);
         at120.mode.refresh_num = 120;
-        assert!(!profile_matches(&tv60, &[at120]), "60 und 120 Hz sind verschiedene Profile");
-        // Gegenprobe: 59,94 Hz gilt als 60 Hz.
+        assert!(!profile_matches(&tv60, &[at120]), "60 and 120 Hz are different profiles");
+        // Counter-check: 59.94 Hz counts as 60 Hz.
         let mut at5994 = display(tv(), 1, 0);
         at5994.mode.refresh_num = 60000;
         at5994.mode.refresh_den = 1001;
@@ -769,12 +769,12 @@ mod tests {
     }
 
     #[test]
-    fn gewaehlter_modus_ohne_timing() {
+    fn chosen_mode_without_timing() {
         let mut chosen = display(tv(), 1, 0);
         chosen.mode.signal = None;
         chosen.mode.refresh_num = 143;
         let p = profile("TV 144", vec![chosen]);
-        // Ohne Timing gibt es nur den Quell-Modus; die gewünschte Rate steht im Pfad.
+        // Without timing there is only the source mode; the wanted rate is in the path.
         let cfg = build(&p, &[target(tv(), 1, 20, &[0, 1])]).unwrap();
         assert_eq!(cfg.modes.len(), 1);
         assert_eq!(cfg.paths[0].target.mode_info_idx, ccd::MODE_IDX_INVALID);
@@ -791,9 +791,9 @@ mod tests {
     }
 
     #[test]
-    fn bildschirme_fuer_den_dialog_zuordnen() {
+    fn match_displays_for_the_dialog() {
         let screen = |monitor| Screen { monitor, active: true, modes: vec![] };
-        let p = profile("Beide", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
+        let p = profile("Both", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
         let names = |screens: &[Screen]| -> Vec<Option<String>> {
             match_screens(&p, screens).into_iter().map(|s| s.map(|s| s.monitor.name.clone())).collect()
         };

@@ -1,5 +1,5 @@
-//! Tray-App ohne Konsolenfenster. Mit einem Profilnamen als Argument wird still umgeschaltet
-//! (für Verknüpfungen, Stream Deck usw.); nur Fehler erscheinen als Meldung.
+//! Tray app without a console window. With a profile name as argument it switches silently
+//! (for shortcuts, Stream Deck etc.); only errors are shown as a message.
 #![windows_subsystem = "windows"]
 
 use displayswitch::commands::{self, Command};
@@ -26,7 +26,7 @@ fn main() {
                 e.exit_code()
             }
         },
-        // Ausgabe-Befehle: Ergebnis als Meldung zeigen (in Skripten besser displayswitch-cli).
+        // Commands with output: show the result as a message (in scripts prefer displayswitch-cli).
         Ok(Some(cmd)) => match commands::execute(&cmd, &config_path) {
             Ok(text) => {
                 ui::message_box(&text, false);

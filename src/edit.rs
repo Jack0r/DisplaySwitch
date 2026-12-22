@@ -1,20 +1,20 @@
-//! Reine Bearbeitungslogik für den Konfigurationsdialog (ohne Windows-Aufrufe): Hauptbildschirm,
-//! Auflösung, Bildwiederholrate und Drehung ändern, Auswahl der Modi, Prüfung vor dem Speichern.
+//! Pure editing logic for the settings dialog (no Windows calls): change primary display,
+//! resolution, refresh rate and rotation, list the modes, validate before saving.
 
 use crate::hotkeys;
 use crate::profile::{Config, DisplayMode, NAME_MAX_CHARS, Profile, ProfileDisplay};
 
-/// DISPLAYCONFIG_SCALING_PREFERRED: Windows wählt die Skalierung passend zur neuen Auflösung.
+/// DISPLAYCONFIG_SCALING_PREFERRED: Windows picks the scaling that suits the new resolution.
 const SCALING_PREFERRED: u32 = 128;
 /// DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE
 const SCAN_PROGRESSIVE: u32 = 1;
-/// Raten, die näher beieinanderliegen, gelten als dieselbe. 59,94 und 60 Hz bleiben getrennt.
+/// Rates closer together than this count as the same. 59.94 and 60 Hz stay separate.
 const SAME_RATE_HZ: f64 = 0.03;
 
-/// Drehungen in der Reihenfolge von DISPLAYCONFIG_ROTATION (1 = keine), benannt wie in Windows.
-pub const ROTATIONS: [&str; 4] = ["Querformat", "Hochformat", "Querformat (gedreht)", "Hochformat (gedreht)"];
+/// Rotations in the order of DISPLAYCONFIG_ROTATION (1 = none), named as in Windows.
+pub const ROTATIONS: [&str; 4] = ["Landscape", "Portrait", "Landscape (flipped)", "Portrait (flipped)"];
 
-/// Ein Modus, den ein Bildschirm anzeigen kann. Breite und Höhe gelten ohne Drehung.
+/// A mode a display can show. Width and height are without rotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeOption {
     pub width: u32,
@@ -24,8 +24,8 @@ pub struct ModeOption {
 }
 
 impl ModeOption {
-    /// Aus den ganzzahligen Hz von EnumDisplaySettings. 23, 29, 59 und 119 stehen dort für die
-    /// krummen Fernsehraten (59 = 60000/1001 = 59,94 Hz).
+    /// From the whole Hz of EnumDisplaySettings, where 23, 29, 59 and 119 stand for the
+    /// fractional TV rates (59 = 60000/1001 = 59.94 Hz).
     pub fn from_whole_hz(width: u32, height: u32, hz: u32) -> Self {
         let (refresh_num, refresh_den) = match hz {
             23 | 29 | 59 | 119 => ((hz + 1) * 1000, 1001),
@@ -34,7 +34,7 @@ impl ModeOption {
         ModeOption { width, height, refresh_num, refresh_den }
     }
 
-    /// Der im Profil gespeicherte Modus, ohne Drehung.
+    /// The mode saved in the profile, without rotation.
     pub fn of(m: &DisplayMode) -> Self {
         let (width, height) = turned(m.width, m.height, m.rotation);
         ModeOption { width, height, refresh_num: m.refresh_num, refresh_den: m.refresh_den }
@@ -58,19 +58,19 @@ impl ModeOption {
 
     pub fn rate_label(&self) -> String {
         if self.hz() == 0.0 {
-            return "automatisch".into();
+            return "automatic".into();
         }
         let text = format!("{:.2}", self.hz());
-        format!("{} Hz", text.trim_end_matches('0').trim_end_matches('.').replace('.', ","))
+        format!("{} Hz", text.trim_end_matches('0').trim_end_matches('.'))
     }
 }
 
-/// Bei Hochformat (90° oder 270°) sind Breite und Höhe auf dem Desktop vertauscht.
+/// In portrait (90° or 270°), width and height are swapped on the desktop.
 fn turned(width: u32, height: u32, rotation: u32) -> (u32, u32) {
     if matches!(rotation, 2 | 4) { (height, width) } else { (width, height) }
 }
 
-/// Auswahl der Auflösungen, größte zuerst; `current` ist immer dabei.
+/// List of resolutions, largest first; `current` is always included.
 pub fn resolutions(modes: &[ModeOption], current: &ModeOption) -> Vec<ModeOption> {
     let mut out = vec![*current];
     for m in modes {
@@ -82,8 +82,8 @@ pub fn resolutions(modes: &[ModeOption], current: &ModeOption) -> Vec<ModeOption
     out
 }
 
-/// Auswahl der Bildwiederholraten zur Auflösung von `current`, höchste zuerst; die von
-/// `current` ist immer dabei, und zwar mit ihrem genauen Wert.
+/// List of refresh rates for the resolution of `current`, highest first; the rate of
+/// `current` is always included, with its exact value.
 pub fn rates(modes: &[ModeOption], current: &ModeOption) -> Vec<ModeOption> {
     let mut out = vec![*current];
     for m in modes.iter().filter(|m| m.resolution() == current.resolution()) {
@@ -95,7 +95,7 @@ pub fn rates(modes: &[ModeOption], current: &ModeOption) -> Vec<ModeOption> {
     out
 }
 
-/// Modus für eine neu gewählte Auflösung: möglichst mit der bisherigen Rate, sonst mit der höchsten.
+/// Mode for a newly chosen resolution: with the previous rate if possible, otherwise the highest.
 pub fn mode_for_resolution(modes: &[ModeOption], resolution: (u32, u32), previous: &ModeOption) -> Option<ModeOption> {
     let fitting = || modes.iter().filter(|m| m.resolution() == resolution);
     fitting()
@@ -108,13 +108,13 @@ fn same_source(a: &ProfileDisplay, b: &ProfileDisplay) -> bool {
     a.adapter_path == b.adapter_path && a.mode.source_id == b.mode.source_id
 }
 
-/// Zeigt der Bildschirm dasselbe Bild wie ein anderer im Profil? Dann teilen sich beide die Auflösung.
+/// Does the display show the same picture as another one in the profile? They then share a resolution.
 pub fn is_clone(p: &Profile, index: usize) -> bool {
     p.displays.iter().enumerate().any(|(j, d)| j != index && same_source(d, &p.displays[index]))
 }
 
-/// Verschiebt alle Bildschirme so, dass `index` bei (0,0) liegt und damit Hauptbildschirm ist.
-/// Die Anordnung zueinander bleibt gleich.
+/// Moves all displays so that `index` is at (0,0) and thus becomes the primary display.
+/// The arrangement relative to each other stays the same.
 pub fn set_primary(p: &mut Profile, index: usize) {
     let (x, y) = (p.displays[index].mode.x, p.displays[index].mode.y);
     for d in &mut p.displays {
@@ -123,9 +123,9 @@ pub fn set_primary(p: &mut Profile, index: usize) {
     }
 }
 
-/// Setzt Auflösung und Bildwiederholrate. Das gespeicherte Signal-Timing passt dann nicht mehr
-/// und entfällt, Windows bestimmt es beim Umschalten. Ist `new` wieder der ursprünglich
-/// gespeicherte Modus, kommt auch dessen genaues Timing zurück.
+/// Sets resolution and refresh rate. The saved signal timing no longer fits and is dropped;
+/// Windows determines it when switching. If `new` is the originally saved mode again, its exact
+/// timing comes back as well.
 pub fn set_mode(p: &mut Profile, index: usize, new: ModeOption, original: &DisplayMode) {
     let mut mode = p.displays[index].mode.clone();
     if ModeOption::of(&mode) == new {
@@ -148,7 +148,7 @@ pub fn set_mode(p: &mut Profile, index: usize, new: ModeOption, original: &Displ
     replace_mode(p, index, mode);
 }
 
-/// Setzt die Drehung (1–4, siehe `ROTATIONS`). Das Timing bleibt, es gilt ohne Drehung.
+/// Sets the rotation (1–4, see `ROTATIONS`). The timing stays, it applies without rotation.
 pub fn set_rotation(p: &mut Profile, index: usize, rotation: u32) {
     let mut mode = p.displays[index].mode.clone();
     let native = ModeOption::of(&mode);
@@ -157,8 +157,8 @@ pub fn set_rotation(p: &mut Profile, index: usize, rotation: u32) {
     replace_mode(p, index, mode);
 }
 
-/// Übernimmt den Modus und rückt die Nachbarn nach, damit weder Lücken noch Überlappungen
-/// entstehen – solche Anordnungen lehnt Windows ab oder ändert sie nach eigenem Ermessen.
+/// Takes over the mode and moves the neighbors so that neither gaps nor overlaps appear –
+/// Windows rejects such arrangements or changes them as it sees fit.
 fn replace_mode(p: &mut Profile, index: usize, mode: DisplayMode) {
     let old = std::mem::replace(&mut p.displays[index].mode, mode);
     let new = &p.displays[index].mode;
@@ -186,16 +186,16 @@ fn replace_mode(p: &mut Profile, index: usize, mode: DisplayMode) {
     }
 }
 
-/// Hängen alle Bildschirme aneinander (Ecke genügt), ohne sich zu überlappen?
+/// Are all displays connected to each other (a corner is enough) without overlapping?
 fn is_contiguous(displays: &[ProfileDisplay]) -> bool {
-    // Gespiegelte Bildschirme belegen dieselbe Fläche und zählen einmal.
+    // Mirrored displays cover the same area and count once.
     let mut areas: Vec<&ProfileDisplay> = Vec::new();
     for d in displays {
         if !areas.iter().any(|a| same_source(a, d)) {
             areas.push(d);
         }
     }
-    // Gemeinsame Länge je Achse: > 0 überlappt, 0 berührt, < 0 getrennt.
+    // Shared length per axis: > 0 overlaps, 0 touches, < 0 apart.
     let shared = |a: &DisplayMode, b: &DisplayMode| {
         (
             (a.x + a.width as i32).min(b.x + b.width as i32) - a.x.max(b.x),
@@ -225,7 +225,7 @@ fn is_contiguous(displays: &[ProfileDisplay]) -> bool {
     reached.iter().all(|r| *r)
 }
 
-/// Notlösung: alle Bildschirme von links nach rechts nebeneinander, oben bündig.
+/// Last resort: all displays side by side from left to right, aligned at the top.
 fn line_up(displays: &mut [ProfileDisplay]) {
     let mut order: Vec<usize> = (0..displays.len()).collect();
     order.sort_unstable_by_key(|&i| (displays[i].mode.x, displays[i].mode.y));
@@ -245,27 +245,27 @@ fn line_up(displays: &mut [ProfileDisplay]) {
     }
 }
 
-/// Prüft alles, was im Dialog eingegeben werden kann. Fehler: betroffenes Profil und Meldung.
+/// Validates everything that can be entered in the dialog. Error: affected profile and message.
 pub fn validate(cfg: &Config) -> Result<(), (usize, String)> {
     let mut names: Vec<&str> = Vec::new();
     let mut keys: Vec<(String, &str)> = Vec::new();
     for (i, p) in cfg.profiles.iter().enumerate() {
         let name = p.name.trim();
         if name.is_empty() {
-            return Err((i, "Der Profilname darf nicht leer sein.".into()));
+            return Err((i, "The profile name must not be empty.".into()));
         }
         if name.chars().count() > NAME_MAX_CHARS {
-            return Err((i, format!("Der Name ist zu lang (höchstens {NAME_MAX_CHARS} Zeichen).")));
+            return Err((i, format!("The name is too long (at most {NAME_MAX_CHARS} characters).")));
         }
         if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-            return Err((i, format!("Den Profilnamen „{name}“ gibt es doppelt.")));
+            return Err((i, format!("The profile name “{name}” is used twice.")));
         }
         names.push(name);
         let Some(hk) = p.hotkey.as_deref().filter(|h| !h.trim().is_empty()) else { continue };
-        hotkeys::parse(hk).map_err(|e| (i, format!("Tastenkürzel von „{name}“: {e}.")))?;
+        hotkeys::parse(hk).map_err(|e| (i, format!("Hotkey of “{name}”: {e}.")))?;
         let norm = hotkeys::normalize(hk);
         if let Some((_, other)) = keys.iter().find(|(k, _)| *k == norm) {
-            return Err((i, format!("{hk} ist doppelt vergeben („{other}“ und „{name}“).")));
+            return Err((i, format!("{hk} is assigned twice (“{other}” and “{name}”).")));
         }
         keys.push((norm, name));
     }
@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn hauptbildschirm_wechselt_ohne_die_anordnung_zu_aendern() {
+    fn primary_display_changes_without_changing_the_arrangement() {
         let mut p = profile(vec![display(0, 0, 0, 1920, 1080), display(1, 1920, -100, 3840, 2160)]);
         set_primary(&mut p, 1);
         assert_eq!(rects(&p), [(-1920, 100, 1920, 1080), (0, 0, 3840, 2160)]);
@@ -317,22 +317,22 @@ mod tests {
     }
 
     #[test]
-    fn neue_aufloesung_verwirft_timing_und_rueckt_nachbarn_nach() {
+    fn new_resolution_drops_timing_and_moves_neighbors() {
         let mut p = profile(vec![display(0, 0, 0, 3840, 2160), display(1, 3840, 0, 1920, 1080), display(2, -1280, 0, 1280, 1024)]);
         let original = p.displays[0].mode.clone();
         set_mode(&mut p, 0, opt(1920, 1080, 120), &original);
         assert_eq!(rects(&p), [(0, 0, 1920, 1080), (1920, 0, 1920, 1080), (-1280, 0, 1280, 1024)]);
         let m = &p.displays[0].mode;
         assert_eq!((m.signal, m.scaling, m.refresh_num, m.refresh_den), (None, SCALING_PREFERRED, 120, 1));
-        assert!(p.displays[1].mode.signal.is_some(), "andere Bildschirme behalten ihr Timing");
-        // Zurück zum gespeicherten Modus: alles wie vorher, auch das Timing.
+        assert!(p.displays[1].mode.signal.is_some(), "other displays keep their timing");
+        // Back to the saved mode: everything as before, including the timing.
         set_mode(&mut p, 0, ModeOption::of(&original), &original);
         assert_eq!(p.displays[0].mode, original);
         assert_eq!(p.displays[1].mode.x, 3840);
     }
 
     #[test]
-    fn nur_andere_rate_behaelt_skalierung() {
+    fn changing_only_the_rate_keeps_scaling() {
         let mut p = profile(vec![display(0, 0, 0, 1920, 1080)]);
         let original = p.displays[0].mode.clone();
         set_mode(&mut p, 0, opt(1920, 1080, 120), &original);
@@ -340,17 +340,17 @@ mod tests {
     }
 
     #[test]
-    fn drehung_vertauscht_breite_und_hoehe_und_behaelt_timing() {
+    fn rotation_swaps_width_and_height_and_keeps_timing() {
         let mut p = profile(vec![display(0, 0, 0, 1920, 1080), display(1, 1920, 0, 1920, 1080)]);
         let before = p.clone();
         set_rotation(&mut p, 0, 2);
         assert_eq!(rects(&p), [(0, 0, 1080, 1920), (1080, 0, 1920, 1080)]);
         assert!(p.displays[0].mode.signal.is_some());
         assert_eq!(ModeOption::of(&p.displays[0].mode), opt(1920, 1080, 60));
-        // Von Hochformat zu gedrehtem Hochformat ändert sich die Fläche nicht.
+        // Going from portrait to flipped portrait does not change the area.
         set_rotation(&mut p, 0, 4);
         assert_eq!(rects(&p)[0], (0, 0, 1080, 1920));
-        // Auflösung im Hochformat: Fläche bleibt hochkant.
+        // Resolution in portrait: the area stays upright.
         let original = p.displays[0].mode.clone();
         set_mode(&mut p, 0, opt(2560, 1440, 60), &original);
         assert_eq!(rects(&p), [(0, 0, 1440, 2560), (1440, 0, 1920, 1080)]);
@@ -360,8 +360,8 @@ mod tests {
     }
 
     #[test]
-    fn zerrissene_anordnung_wird_nebeneinander_gelegt() {
-        // Der rechte Nachbar hängt nur am unteren Teil des 4K-Bildschirms.
+    fn torn_arrangement_is_placed_side_by_side() {
+        // The right neighbor only touches the lower part of the 4K display.
         let mut p = profile(vec![display(1, 3840, 1500, 1920, 1080), display(0, 0, 0, 3840, 2160)]);
         set_primary(&mut p, 0);
         let original = p.displays[1].mode.clone();
@@ -371,40 +371,40 @@ mod tests {
     }
 
     #[test]
-    fn zusammenhang() {
+    fn contiguity() {
         let a = display(0, 0, 0, 100, 100);
         assert!(is_contiguous(&[]));
-        assert!(is_contiguous(&[a.clone(), display(1, 100, 100, 50, 50)]), "Ecke genügt");
-        assert!(!is_contiguous(&[a.clone(), display(1, 101, 0, 50, 50)]), "Lücke");
-        assert!(!is_contiguous(&[a.clone(), display(1, 99, 0, 50, 50)]), "Überlappung");
-        assert!(is_contiguous(&[a.clone(), a]), "gespiegelt ist keine Überlappung");
+        assert!(is_contiguous(&[a.clone(), display(1, 100, 100, 50, 50)]), "a corner is enough");
+        assert!(!is_contiguous(&[a.clone(), display(1, 101, 0, 50, 50)]), "gap");
+        assert!(!is_contiguous(&[a.clone(), display(1, 99, 0, 50, 50)]), "overlap");
+        assert!(is_contiguous(&[a.clone(), a]), "mirrored is not an overlap");
     }
 
     #[test]
-    fn gespiegelte_bildschirme_werden_erkannt() {
+    fn mirrored_displays_are_recognized() {
         let p = profile(vec![display(0, 0, 0, 100, 100), display(0, 0, 0, 100, 100), display(1, 100, 0, 100, 100)]);
         assert_eq!([0, 1, 2].map(|i| is_clone(&p, i)), [true, true, false]);
     }
 
     #[test]
-    fn auswahl_der_modi() {
+    fn mode_selection() {
         let modes = [opt(1920, 1080, 59), opt(1920, 1080, 60), opt(3840, 2160, 60), opt(1920, 1080, 120), opt(3840, 2160, 30)];
         let current = ModeOption { width: 1920, height: 1080, refresh_num: 59951, refresh_den: 1000 };
         let labels: Vec<_> = resolutions(&modes, &current).iter().map(ModeOption::resolution_label).collect();
         assert_eq!(labels, ["3840 × 2160", "1920 × 1080"]);
-        // Die gespeicherte Rate ersetzt die fast gleiche aus der Liste, 60 Hz bleibt eigenständig.
+        // The saved rate replaces the nearly identical one from the list, 60 Hz stays separate.
         let labels: Vec<_> = rates(&modes, &current).iter().map(ModeOption::rate_label).collect();
-        assert_eq!(labels, ["120 Hz", "60 Hz", "59,95 Hz"]);
-        // Neue Auflösung: gleiche Rate, wenn vorhanden, sonst die höchste.
+        assert_eq!(labels, ["120 Hz", "60 Hz", "59.95 Hz"]);
+        // New resolution: same rate if available, otherwise the highest.
         assert_eq!(mode_for_resolution(&modes, (3840, 2160), &opt(1920, 1080, 30)), Some(opt(3840, 2160, 30)));
         assert_eq!(mode_for_resolution(&modes, (3840, 2160), &opt(1920, 1080, 120)), Some(opt(3840, 2160, 60)));
         assert_eq!(mode_for_resolution(&modes, (800, 600), &current), None);
-        assert_eq!(opt(1, 1, 59).rate_label(), "59,94 Hz");
-        assert_eq!(ModeOption { refresh_den: 0, ..current }.rate_label(), "automatisch");
+        assert_eq!(opt(1, 1, 59).rate_label(), "59.94 Hz");
+        assert_eq!(ModeOption { refresh_den: 0, ..current }.rate_label(), "automatic");
     }
 
     #[test]
-    fn pruefung_vor_dem_speichern() {
+    fn validation_before_saving() {
         let named = |name: &str, hotkey: Option<&str>| Profile { name: name.into(), hotkey: hotkey.map(Into::into), displays: vec![] };
         let check = |profiles: Vec<Profile>| validate(&Config { confirm_revert_seconds: 0, profiles }).map_err(|(i, _)| i);
         assert_eq!(check(vec![named("A", Some("Ctrl+Alt+F9")), named("B", None), named("C", Some(" "))]), Ok(()));
