@@ -411,9 +411,10 @@ fn save() -> bool {
             return false;
         }
     };
+    let check_for_updates = is_checked(ID_UPDATES);
     let config = with(|d| Config {
         confirm_revert_seconds: seconds,
-        check_for_updates: is_checked(ID_UPDATES),
+        check_for_updates,
         profiles: d
             .entries
             .iter()
