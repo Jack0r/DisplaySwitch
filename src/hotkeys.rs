@@ -1,4 +1,4 @@
-//! Tastenkürzel wie "Ctrl+Alt+Shift+1" zerlegen (reine Funktionen, ohne Windows-Aufruf).
+//! Parses hotkeys such as "Ctrl+Alt+Shift+1" (pure functions, no Windows calls).
 
 pub const MOD_ALT: u32 = 0x1;
 pub const MOD_CONTROL: u32 = 0x2;
@@ -6,36 +6,37 @@ pub const MOD_SHIFT: u32 = 0x4;
 pub const MOD_WIN: u32 = 0x8;
 pub const MOD_NOREPEAT: u32 = 0x4000;
 
-/// Standardkürzel für das n-te Profil. Nicht Ctrl+Alt+Ziffer: das ist auf deutscher Tastatur
-/// AltGr und würde ² ³ { [ ] } abfangen.
+/// Default hotkey for the nth profile. Not Ctrl+Alt+digit: on many European keyboards that is
+/// AltGr and would intercept characters such as ² ³ { [ ] }.
 pub fn default_hotkey(n: u32) -> String {
     format!("Ctrl+Alt+Shift+{n}")
 }
 
-/// Liefert (Modifikatoren für RegisterHotKey, virtueller Tastencode).
+/// Returns (modifiers for RegisterHotKey, virtual key code).
 pub fn parse(text: &str) -> Result<(u32, u32), String> {
     let mut mods = 0;
     let mut key = None;
     for part in text.split('+').map(str::trim) {
         let lower = part.to_ascii_lowercase();
+        // The German key names (here and in `parse_key`) keep older configuration files working.
         match lower.as_str() {
             "ctrl" | "strg" | "control" => mods |= MOD_CONTROL,
             "alt" => mods |= MOD_ALT,
             "shift" | "umschalt" => mods |= MOD_SHIFT,
             "win" | "windows" => mods |= MOD_WIN,
-            "" => return Err(format!("„{text}“: leerer Teil im Tastenkürzel")),
+            "" => return Err(format!("“{text}”: empty part in the hotkey")),
             _ => {
                 if key.is_some() {
-                    return Err(format!("„{text}“: mehr als eine Taste"));
+                    return Err(format!("“{text}”: more than one key"));
                 }
-                key = Some(parse_key(&lower).ok_or_else(|| format!("„{text}“: unbekannte Taste „{part}“"))?);
+                key = Some(parse_key(&lower).ok_or_else(|| format!("“{text}”: unknown key “{part}”"))?);
             }
         }
     }
-    let key = key.ok_or_else(|| format!("„{text}“: keine Taste angegeben"))?;
+    let key = key.ok_or_else(|| format!("“{text}”: no key specified"))?;
     if mods == 0 && !(0x70..=0x87).contains(&key) {
-        // Ohne Modifikator wäre die Taste für alle anderen Programme verloren (F-Tasten ausgenommen).
-        return Err(format!("„{text}“: braucht Ctrl, Alt, Shift oder Win"));
+        // Without a modifier the key would be lost to all other programs (except function keys).
+        return Err(format!("“{text}”: needs Ctrl, Alt, Shift or Win"));
     }
     Ok((mods | MOD_NOREPEAT, key))
 }
@@ -45,7 +46,7 @@ fn parse_key(k: &str) -> Option<u32> {
     if bytes.len() == 1 {
         let c = bytes[0].to_ascii_uppercase();
         if c.is_ascii_digit() || c.is_ascii_uppercase() {
-            return Some(c as u32); // VK_0..VK_9 und VK_A..VK_Z entsprechen ASCII
+            return Some(c as u32); // VK_0..VK_9 and VK_A..VK_Z match ASCII
         }
     }
     if let Some(n) = k.strip_prefix('f').and_then(|n| n.parse::<u32>().ok())
@@ -73,8 +74,8 @@ fn parse_key(k: &str) -> Option<u32> {
     })
 }
 
-/// Gegenstück zu `parse`: macht aus Modifikatoren und Tastencode wieder Text in der
-/// Standardschreibweise (z. B. "Ctrl+Alt+Shift+F9"). `None` für Tasten, die `parse` nicht kennt.
+/// Counterpart to `parse`: turns modifiers and key code back into text in the standard
+/// notation (e.g. "Ctrl+Alt+Shift+F9"). `None` for keys that `parse` does not know.
 pub fn format(mods: u32, vk: u32) -> Option<String> {
     let key = key_name(vk)?;
     let mut parts: Vec<String> = Vec::new();
@@ -108,14 +109,14 @@ fn key_name(vk: u32) -> Option<String> {
     })
 }
 
-// Modifikatoren des Windows-Kürzelfelds (HKM_GETHOTKEY/HKM_SETHOTKEY), Werte aus CommCtrl.h.
+// Modifiers of the Windows hotkey control (HKM_GETHOTKEY/HKM_SETHOTKEY), values from CommCtrl.h.
 const HOTKEYF_SHIFT: u32 = 0x1;
 const HOTKEYF_CONTROL: u32 = 0x2;
 const HOTKEYF_ALT: u32 = 0x4;
 
-/// Wert des Kürzelfelds (Low-Byte Tastencode, High-Byte HOTKEYF_*) → (MOD_*, Tastencode).
-/// `None`, wenn das Feld leer ist. Das Feld kennt keine Win-Taste; HOTKEYF_EXT (erweiterte
-/// Taste) spielt für RegisterHotKey keine Rolle und wird ignoriert.
+/// Value of the hotkey control (low byte key code, high byte HOTKEYF_*) → (MOD_*, key code).
+/// `None` if the control is empty. It does not support the Win key; HOTKEYF_EXT (extended
+/// key) does not matter for RegisterHotKey and is ignored.
 pub fn from_hotkey_field(value: u32) -> Option<(u32, u32)> {
     let vk = value & 0xFF;
     if vk == 0 {
@@ -135,7 +136,7 @@ pub fn from_hotkey_field(value: u32) -> Option<(u32, u32)> {
     Some((mods, vk))
 }
 
-/// Gegenstück zu `from_hotkey_field` zum Vorbelegen des Felds. Die Win-Taste fällt weg.
+/// Counterpart to `from_hotkey_field` for prefilling the control. The Win key is dropped.
 pub fn to_hotkey_field(mods: u32, vk: u32) -> u32 {
     let mut f = 0;
     if mods & MOD_SHIFT != 0 {
@@ -150,7 +151,7 @@ pub fn to_hotkey_field(mods: u32, vk: u32) -> u32 {
     (f << 8) | (vk & 0xFF)
 }
 
-/// Einheitliche Schreibweise zum Vergleichen ("ctrl + ALT+shift+1" == "Ctrl+Alt+Shift+1").
+/// Uniform notation for comparing ("ctrl + ALT+shift+1" == "Ctrl+Alt+Shift+1").
 pub fn normalize(text: &str) -> String {
     match parse(text) {
         Ok((m, k)) => format!("{m:x}:{k:x}"),
@@ -163,12 +164,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn standardkuerzel() {
+    fn default_hotkeys() {
         assert_eq!(parse(&default_hotkey(1)), Ok((MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x31)));
     }
 
     #[test]
-    fn verschiedene_schreibweisen() {
+    fn different_notations() {
         assert_eq!(parse("strg + alt + F2"), Ok((MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x71)));
         assert_eq!(parse("Win+Shift+t"), Ok((MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 0x54)));
         assert_eq!(parse("Ctrl+Num5"), Ok((MOD_CONTROL | MOD_NOREPEAT, 0x65)));
@@ -178,39 +179,39 @@ mod tests {
     }
 
     #[test]
-    fn format_ist_gegenstueck_zu_parse() {
+    fn format_is_the_counterpart_of_parse() {
         for text in ["Ctrl+Alt+Shift+1", "Ctrl+Alt+F9", "Shift+Win+T", "Ctrl+Num5", "F13", "Alt+PageDown", "Ctrl+Shift+Delete"] {
             let (mods, vk) = parse(text).unwrap();
             assert_eq!(format(mods, vk).as_deref(), Some(text));
         }
-        // Deutsche Namen werden in die Standardschreibweise übersetzt.
+        // German names are translated into the standard notation.
         let (mods, vk) = parse("strg+umschalt+pos1").unwrap();
         assert_eq!(format(mods, vk).as_deref(), Some("Ctrl+Shift+Home"));
-        // Unbekannte Taste (z. B. VK_OEM_PLUS) ergibt nichts statt eines unbrauchbaren Kürzels.
+        // An unknown key (e.g. VK_OEM_PLUS) yields nothing instead of an unusable hotkey.
         assert_eq!(format(MOD_CONTROL, 0xBB), None);
     }
 
     #[test]
-    fn kuerzelfeld_umrechnen() {
-        // Ctrl+Alt+Shift+1 wie vom Kürzelfeld geliefert: HOTKEYF 0x7, VK 0x31.
+    fn convert_hotkey_field() {
+        // Ctrl+Alt+Shift+1 as delivered by the hotkey control: HOTKEYF 0x7, VK 0x31.
         assert_eq!(from_hotkey_field(0x0731), Some((MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x31)));
-        // HOTKEYF_EXT (0x8) wird ignoriert, leeres Feld ergibt nichts.
+        // HOTKEYF_EXT (0x8) is ignored, an empty control yields nothing.
         assert_eq!(from_hotkey_field(0x0A25), Some((MOD_CONTROL, 0x25)));
         assert_eq!(from_hotkey_field(0x0700), None);
         assert_eq!(from_hotkey_field(0), None);
-        // Hin und zurück; die Win-Taste geht beim Vorbelegen verloren.
+        // Round trip; the Win key is lost when prefilling.
         let (mods, vk) = parse("Ctrl+Alt+F9").unwrap();
         assert_eq!(from_hotkey_field(to_hotkey_field(mods, vk)), Some((MOD_CONTROL | MOD_ALT, 0x78)));
         assert_eq!(to_hotkey_field(MOD_WIN | MOD_SHIFT, 0x54), 0x0154);
     }
 
     #[test]
-    fn fehlerhafte_kuerzel_werden_abgelehnt() {
+    fn invalid_hotkeys_are_rejected() {
         assert!(parse("Ctrl+Alt").is_err());
         assert!(parse("Ctrl+1+2").is_err());
         assert!(parse("Ctrl+Hyper").is_err());
         assert!(parse("Ctrl++1").is_err());
-        assert!(parse("A").is_err()); // ohne Modifikator
+        assert!(parse("A").is_err()); // no modifier
         assert!(parse("Ctrl+F25").is_err());
     }
 }

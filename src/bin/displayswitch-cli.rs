@@ -1,5 +1,5 @@
-//! Konsolen-Variante für Skripte: Ausgaben erscheinen in der Konsole, der Rückgabewert wird
-//! gesetzt. Fragt nie „Behalten?“ (Skripte sollen nicht hängen).
+//! Console variant for scripts: output appears in the console and the exit code is set.
+//! Never asks “Keep?” (scripts should not hang).
 
 use displayswitch::{commands, profile};
 use std::process::ExitCode;

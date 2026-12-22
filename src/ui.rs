@@ -1,4 +1,4 @@
-//! Kleine Win32-Oberflächenhelfer: Meldungen, „Behalten?“-Abfrage, Eingabe von Namen, Autostart.
+//! Small Win32 UI helpers: messages, “Keep?” prompt, name input, autostart.
 
 use crate::apply;
 use crate::ccd::RawConfig;
@@ -18,8 +18,8 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Kopiert Text in ein festes UTF-16-Feld (z. B. für Tooltip und Sprechblase), abgeschnitten
-/// und immer nullterminiert.
+/// Copies text into a fixed UTF-16 field (e.g. for tooltip and balloon), truncated
+/// and always null-terminated.
 pub fn copy_wide(dst: &mut [u16], s: &str) {
     let mut n = 0;
     for c in s.encode_utf16() {
@@ -41,15 +41,15 @@ pub fn message_box(text: &str, error: bool) {
 
 type MessageBoxTimeoutFn = unsafe extern "system" fn(HWND, *const u16, *const u16, u32, u16, u32) -> i32;
 
-/// Fragt „Behalten?“ mit Zeitlimit. Ohne Antwort (Bildschirm schwarz, niemand da) = nein.
-/// MessageBoxTimeoutW ist seit Windows XP in user32 vorhanden, aber nicht in der Import-Bibliothek,
-/// daher dynamisch geladen; fehlt sie, wird nicht gefragt und die Änderung bleibt.
+/// Asks “Keep?” with a time limit. No answer (black screen, nobody there) = no.
+/// MessageBoxTimeoutW has been in user32 since Windows XP but is not in the import library, so it
+/// is loaded dynamically; if it is missing, there is no prompt and the change stays.
 fn confirm_keep(seconds: u32) -> bool {
     unsafe {
         let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
         let Some(f) = GetProcAddress(user32, c"MessageBoxTimeoutW".as_ptr().cast()) else { return true };
         let f: MessageBoxTimeoutFn = std::mem::transmute(f);
-        let text = format!("Neue Bildschirm-Einstellung behalten?\n\nOhne Antwort wird in {seconds} Sekunden zurückgeschaltet.");
+        let text = format!("Keep the new display settings?\n\nWithout an answer they will be reverted in {seconds} seconds.");
         let rc = f(
             null_mut(),
             wide(&text).as_ptr(),
@@ -62,21 +62,21 @@ fn confirm_keep(seconds: u32) -> bool {
     }
 }
 
-/// Wenn eingestellt, nach dem Umschalten fragen und sonst zurückschalten.
-/// Liefert eine Meldung, falls zurückgeschaltet wurde.
+/// If configured, asks after switching and reverts otherwise.
+/// Returns a message if it reverted.
 pub fn confirm_or_revert(previous: Option<&RawConfig>, seconds: u32) -> Option<Result<String, String>> {
     let previous = previous?;
     if seconds == 0 || confirm_keep(seconds) {
         return None;
     }
-    Some(apply::revert(previous).map(|_| "Zurückgeschaltet auf die vorherige Einstellung.".to_string()))
+    Some(apply::revert(previous).map(|_| "Reverted to the previous settings.".to_string()))
 }
 
 // ---------------------------------------------------------------------------------------------
-// Eingabefenster für Namen (kleines modales Fenster ohne Ressourcen)
+// Input window for names (small modal window without resources)
 
-/// Ja/Nein-Abfrage; „Nein“ ist vorausgewählt, damit ein versehentliches Enter nichts zerstört.
-/// `owner` wird (wie beim Eingabefenster) nur an Windows weitergereicht, nie selbst dereferenziert.
+/// Yes/no prompt; “No” is preselected so that an accidental Enter does not destroy anything.
+/// `owner` is (as with the input window) only passed on to Windows, never dereferenced here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn confirm(owner: HWND, text: &str) -> bool {
     unsafe {
@@ -129,8 +129,8 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 DestroyWindow(hwnd);
                 0
             }
-            // Auf jedem Weg, auf dem das Fenster verschwindet, endet die Schleife – sonst bliebe
-            // der Tray dauerhaft „beschäftigt“.
+            // Whichever way the window disappears, the loop ends – otherwise the tray would stay
+            // “busy” forever.
             WM_DESTROY => {
                 INPUT.with(|s| s.borrow_mut().done = true);
                 0
@@ -140,8 +140,8 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     }
 }
 
-/// Fragt einen Text ab. `None` bei Abbruch oder leerer Eingabe.
-#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` geht nur an Windows
+/// Asks for a text. `None` if cancelled or left empty.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` is only passed to Windows
 pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label: &str) -> Option<String> {
     unsafe {
         let hinst = GetModuleHandleW(null());
@@ -160,7 +160,7 @@ pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label
             lpszClassName: class.as_ptr(),
             hIconSm: null_mut(),
         };
-        RegisterClassExW(&wc); // schlägt beim zweiten Mal fehl (Klasse existiert) – unschädlich
+        RegisterClassExW(&wc); // fails the second time (class exists) – harmless
 
         let dpi = GetDpiForSystem().max(96);
         let px = |v: i32| v * dpi as i32 / 96;
@@ -227,7 +227,7 @@ pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label
         let by = px(90);
         let gap = px(8);
         make("BUTTON", ok_label, WS_TABSTOP | BS_DEFPUSHBUTTON, 0, cw - margin - 2 * bw - gap, by, bw, px(26), IDOK);
-        make("BUTTON", "Abbrechen", WS_TABSTOP, 0, cw - margin - bw, by, bw, px(26), IDCANCEL);
+        make("BUTTON", "Cancel", WS_TABSTOP, 0, cw - margin - bw, by, bw, px(26), IDCANCEL);
 
         INPUT.with(|s| *s.borrow_mut() = InputState { field: edit, done: false, result: None });
         if !owner.is_null() {
@@ -239,15 +239,15 @@ pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label
 
         let mut msg: MSG = std::mem::zeroed();
         while !INPUT.with(|s| s.borrow().done) && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            // Escape schließt (IsDialogMessage macht daraus IDCANCEL), Enter löst den
-            // Standard-Button aus.
+            // Escape closes (IsDialogMessage turns it into IDCANCEL), Enter triggers the
+            // default button.
             if IsDialogMessageW(dlg, &msg) == 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
         if msg.message == WM_QUIT {
-            // Beenden-Wunsch an die äußere Schleife weiterreichen, Fenster nicht liegen lassen.
+            // Pass the quit request on to the outer loop, do not leave the window behind.
             if IsWindow(dlg) != 0 {
                 DestroyWindow(dlg);
             }
@@ -262,7 +262,7 @@ pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label
 }
 
 // ---------------------------------------------------------------------------------------------
-// Autostart (einziger Registry-Zugriff, nur auf Wunsch des Nutzers)
+// Autostart (the only registry access, only if the user wants it)
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "DisplaySwitch";
@@ -296,7 +296,7 @@ pub fn autostart_enabled() -> bool {
 pub fn set_autostart(enable: bool) -> Result<(), String> {
     let rc = unsafe {
         if enable {
-            let cmd = wide(&autostart_command().ok_or("Programmpfad unbekannt")?);
+            let cmd = wide(&autostart_command().ok_or("program path unknown")?);
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 wide(RUN_KEY).as_ptr(),
@@ -312,7 +312,7 @@ pub fn set_autostart(enable: bool) -> Result<(), String> {
     if rc == ERROR_SUCCESS || (!enable && rc == ERROR_FILE_NOT_FOUND) {
         Ok(())
     } else {
-        Err(format!("Autostart konnte nicht geändert werden (Fehler {rc})."))
+        Err(format!("Autostart could not be changed (error {rc})."))
     }
 }
 
@@ -321,11 +321,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_wide_kuerzt_und_terminiert() {
+    fn copy_wide_truncates_and_terminates() {
         let mut buf = [0xFFFFu16; 4];
-        copy_wide(&mut buf, "Fernseher");
-        assert_eq!(buf, [b'F' as u16, b'e' as u16, b'r' as u16, 0]);
-        // Gegenprobe: kurzer Text bleibt vollständig.
+        copy_wide(&mut buf, "Television");
+        assert_eq!(buf, [b'T' as u16, b'e' as u16, b'l' as u16, 0]);
+        // Counter-check: short text stays complete.
         let mut buf = [0xFFFFu16; 4];
         copy_wide(&mut buf, "TV");
         assert_eq!(&buf[..3], &[b'T' as u16, b'V' as u16, 0]);
