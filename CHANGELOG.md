@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.4.0
+## 0.4.1
+
+- No changes to the app itself. This version is the first one that can be installed with the new update function.
+- The release descriptions now come from this changelog.
+
+## 0.4.0 – 2026-12-22
 
 - Updates: the app looks for a new version on GitHub once a day (can be turned off) and installs it
   after you confirm.

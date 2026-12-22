@@ -71,12 +71,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)"
+          version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
+          tag="v$version"
+          # Section of this version in the changelog: from its heading to the next one.
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no entry for $version."
+            exit 1
+          fi
           files=(dist/displayswitch.exe dist/displayswitch-cli.exe LICENSE THIRD-PARTY-LICENSES.txt)
           draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo none)
           case "$draft" in
             none)
-              gh release create "$tag" "${files[@]}" --draft --title "$tag" --target "$GITHUB_SHA" --generate-notes ;;
+              gh release create "$tag" "${files[@]}" --draft --title "$tag" --target "$GITHUB_SHA" --notes-file notes.md ;;
             true)
               gh release upload "$tag" "${files[@]}" --clobber
               gh release edit "$tag" --target "$GITHUB_SHA" ;;
