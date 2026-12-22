@@ -1,14 +1,14 @@
-//! Datenmodell der Profile und die Konfigurationsdatei `displayswitch.json` neben der Exe.
+//! Data model of the profiles and the configuration file `displayswitch.json` next to the exe.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE_NAME: &str = "displayswitch.json";
-/// Längere Namen passen nicht sinnvoll ins Tray-Menü (auch Grenze des Eingabefelds).
+/// Longer names do not fit sensibly into the tray menu (also the limit of the input field).
 pub const NAME_MAX_CHARS: usize = 100;
 
-/// Woran ein Bildschirm wiedererkannt wird. Bewusst ohne Adapter-LUID: die ändert sich bei
-/// jedem Neustart und wird beim Anwenden neu ermittelt.
+/// How a display is recognized. Deliberately without the adapter LUID: it changes on every
+/// restart and is determined again when applying.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MonitorId {
     pub name: String,
@@ -19,8 +19,8 @@ pub struct MonitorId {
     pub output_technology: u32,
 }
 
-/// Inhalt eines Ziel-Modus (DISPLAYCONFIG_VIDEO_SIGNAL_INFO), damit Auflösung und
-/// Bildwiederholrate exakt wiederhergestellt werden.
+/// Content of a target mode (DISPLAYCONFIG_VIDEO_SIGNAL_INFO), so that resolution and
+/// refresh rate are restored exactly.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Signal {
     pub pixel_rate: u64,
@@ -39,7 +39,7 @@ pub struct Signal {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayMode {
     pub source_id: u32,
-    /// Desktop-Position; der Bildschirm bei (0,0) ist der Hauptbildschirm.
+    /// Desktop position; the display at (0,0) is the primary display.
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -67,7 +67,7 @@ impl DisplayMode {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileDisplay {
     pub monitor: MonitorId,
-    /// Nur zur Information und Fehlersuche; zugeordnet wird über den Bildschirm.
+    /// For information and troubleshooting only; matching uses the display.
     #[serde(default)]
     pub adapter_path: String,
     pub mode: DisplayMode,
@@ -76,7 +76,7 @@ pub struct ProfileDisplay {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
     pub name: String,
-    /// z. B. "Ctrl+Alt+Shift+1"; leer oder fehlend = kein Tastenkürzel.
+    /// e.g. "Ctrl+Alt+Shift+1"; empty or missing = no hotkey.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
     pub displays: Vec<ProfileDisplay>,
@@ -84,8 +84,8 @@ pub struct Profile {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
-    /// Nach dem Umschalten „Behalten?“ fragen und ohne Antwort nach so vielen Sekunden
-    /// zurückschalten. 0 = aus (Standard).
+    /// Ask “Keep?” after switching and revert after this many seconds without an
+    /// answer. 0 = off (default).
     #[serde(default)]
     pub confirm_revert_seconds: u32,
     #[serde(default)]
@@ -97,9 +97,9 @@ impl Config {
         self.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 
-    /// Legt das Profil an oder ersetzt ein gleichnamiges. Ein vorhandenes Tastenkürzel bleibt
-    /// erhalten; ein neues Profil bekommt das nächste freie Standardkürzel.
-    /// Gibt den Index des Profils zurück und ob ein bestehendes ersetzt wurde.
+    /// Adds the profile or replaces one with the same name. An existing hotkey is kept;
+    /// a new profile gets the next free default hotkey.
+    /// Returns the index of the profile and whether an existing one was replaced.
     pub fn upsert(&mut self, mut profile: Profile) -> (usize, bool) {
         profile.name = profile.name.trim().to_string();
         if let Some(i) = self.profiles.iter().position(|p| p.name.eq_ignore_ascii_case(&profile.name)) {
@@ -123,7 +123,7 @@ impl Config {
     }
 }
 
-/// Konfigurationsdatei neben der Exe (portabel, keine Registry).
+/// Configuration file next to the exe (portable, no registry).
 pub fn default_config_path() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -132,8 +132,8 @@ pub fn default_config_path() -> PathBuf {
         .join(CONFIG_FILE_NAME)
 }
 
-/// Fehlt die Datei, gibt es eine leere Konfiguration. Ist sie kaputt, ist das ein Fehler –
-/// sie wird dann nie überschrieben, damit von Hand Eingetragenes nicht verloren geht.
+/// If the file is missing, the configuration is empty. If it is broken, that is an error –
+/// it is then never overwritten, so that manual entries are not lost.
 pub fn load(path: &Path) -> Result<Config, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
@@ -142,21 +142,21 @@ pub fn load(path: &Path) -> Result<Config, String> {
                 return Ok(Config::default());
             }
             serde_json::from_str(text)
-                .map_err(|e| format!("{} ist fehlerhaft: {e}", path.display()))
+                .map_err(|e| format!("{} is invalid: {e}", path.display()))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(format!("{} kann nicht gelesen werden: {e}", path.display())),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
     }
 }
 
-/// Schreibt erst in eine temporäre Datei und benennt dann um, damit ein Absturz beim
-/// Schreiben keine halbe Datei hinterlässt.
+/// Writes to a temporary file first and then renames it, so that a crash while writing
+/// does not leave half a file behind.
 pub fn save(path: &Path, config: &Config) -> Result<(), String> {
     let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)
         .and_then(|_| std::fs::rename(&tmp, path))
-        .map_err(|e| format!("{} kann nicht geschrieben werden: {e}", path.display()))
+        .map_err(|e| format!("{} cannot be written: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn json_hin_und_zurueck() {
+    fn json_round_trip() {
         let mut cfg = Config { confirm_revert_seconds: 15, profiles: vec![] };
         let mut p = profile("TV");
         p.displays.push(ProfileDisplay {
@@ -198,17 +198,17 @@ mod tests {
     }
 
     #[test]
-    fn leere_oder_fehlende_datei_ergibt_leere_konfiguration() {
+    fn empty_or_missing_file_gives_an_empty_configuration() {
         let dir = std::env::temp_dir().join(format!("ds-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("fehlt.json");
+        let path = dir.join("missing.json");
         assert_eq!(load(&path).unwrap(), Config::default());
         std::fs::write(&path, "\u{feff}  ").unwrap();
         assert_eq!(load(&path).unwrap(), Config::default());
-        // Gegenprobe: kaputtes JSON ist ein Fehler, keine stille leere Konfiguration.
-        std::fs::write(&path, "{ kaputt").unwrap();
+        // Counter-check: broken JSON is an error, not a silently empty configuration.
+        std::fs::write(&path, "{ broken").unwrap();
         assert!(load(&path).is_err());
-        // Speichern und wieder laden.
+        // Save and load again.
         let cfg = Config { confirm_revert_seconds: 0, profiles: vec![profile("A")] };
         save(&path, &cfg).unwrap();
         assert_eq!(load(&path).unwrap(), cfg);
@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn upsert_vergibt_freie_kuerzel_und_behaelt_vorhandene() {
+    fn upsert_assigns_free_hotkeys_and_keeps_existing_ones() {
         let mut cfg = Config::default();
         assert_eq!(cfg.upsert(profile("Monitor")), (0, false));
         assert_eq!(cfg.upsert(profile(" TV ")), (1, false));
@@ -224,27 +224,27 @@ mod tests {
         assert_eq!(cfg.profiles[0].hotkey.as_deref(), Some("Ctrl+Alt+Shift+1"));
         assert_eq!(cfg.profiles[1].hotkey.as_deref(), Some("Ctrl+Alt+Shift+2"));
 
-        // Vom Nutzer geändertes Kürzel bleibt beim erneuten Speichern erhalten,
-        // der Name behält seine ursprüngliche Schreibweise.
+        // A hotkey changed by the user is kept when saving again,
+        // and the name keeps its original spelling.
         cfg.profiles[1].hotkey = Some("Ctrl+Alt+F9".into());
-        let mut neu = profile("tv");
-        neu.displays.push(ProfileDisplay::default());
-        assert_eq!(cfg.upsert(neu), (1, true));
+        let mut new = profile("tv");
+        new.displays.push(ProfileDisplay::default());
+        assert_eq!(cfg.upsert(new), (1, true));
         assert_eq!(cfg.profiles.len(), 2);
         assert_eq!(cfg.profiles[1].name, "TV");
         assert_eq!(cfg.profiles[1].hotkey.as_deref(), Some("Ctrl+Alt+F9"));
         assert_eq!(cfg.profiles[1].displays.len(), 1);
 
-        // Gleiches Kürzel in anderer Schreibweise gilt als belegt (Gegenprobe zu normalize).
+        // The same hotkey in a different notation counts as taken (counter-check for normalize).
         cfg.profiles[0].hotkey = Some("ctrl + alt + shift + 1".into());
-        cfg.upsert(profile("Vier"));
+        cfg.upsert(profile("Four"));
         assert_eq!(cfg.profiles[2].hotkey.as_deref(), Some("Ctrl+Alt+Shift+2"));
         cfg.profiles.pop();
         cfg.profiles[0].hotkey = Some("Ctrl+Alt+Shift+1".into());
 
-        // Das freie Kürzel 2 wird wieder vergeben.
-        cfg.upsert(profile("Beide"));
+        // The free hotkey 2 is assigned again.
+        cfg.upsert(profile("Both"));
         assert_eq!(cfg.profiles[2].hotkey.as_deref(), Some("Ctrl+Alt+Shift+2"));
-        assert_eq!(cfg.find(" beide ").map(|p| p.name.as_str()), Some("Beide"));
+        assert_eq!(cfg.find(" both ").map(|p| p.name.as_str()), Some("Both"));
     }
 }

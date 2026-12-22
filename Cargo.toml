@@ -2,19 +2,19 @@
 name = "displayswitch"
 version = "0.3.0"
 edition = "2024"
-description = "Kleine portable Tray-App zum Umschalten von Bildschirm-Profilen unter Windows"
+description = "Small portable tray app for switching display profiles on Windows"
 build = "build.rs"
 
 [lib]
 name = "displayswitch"
 path = "src/lib.rs"
 
-# Ohne Konsolenfenster: Tray-App und stilles Umschalten aus Verknüpfungen.
+# Without a console window: tray app and silent switching from shortcuts.
 [[bin]]
 name = "displayswitch"
 path = "src/bin/displayswitch.rs"
 
-# Konsolen-Variante für Skripte: nur sie setzt in PowerShell/cmd einen Rückgabewert.
+# Console variant for scripts: the only one that sets an exit code in PowerShell/cmd.
 [[bin]]
 name = "displayswitch-cli"
 path = "src/bin/displayswitch-cli.rs"
@@ -22,7 +22,7 @@ path = "src/bin/displayswitch-cli.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Bewusst 0.59: stabile, bekannte API; die CCD-Strukturen sind ohnehin selbst deklariert (src/ccd.rs).
+# Deliberately 0.59: stable, known API; the CCD structures are declared in src/ccd.rs anyway.
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

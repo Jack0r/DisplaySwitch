@@ -1,5 +1,5 @@
-//! DisplaySwitch: Bildschirm-Profile unter Windows umschalten (Hauptbildschirm setzen,
-//! nicht benötigte Bildschirme abschalten). Gemeinsamer Code für Tray-App und Kommandozeile.
+//! DisplaySwitch: switch display profiles on Windows (set the primary display, turn off displays
+//! that are not needed). Code shared by the tray app and the command line.
 
 pub mod apply;
 pub mod ccd;

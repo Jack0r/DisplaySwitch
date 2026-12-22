@@ -1,5 +1,5 @@
-//! Eigener Tooltip für das Tray-Symbol. Der eingebaute fasst nur 127 Zeichen, zu wenig für die
-//! Bildschirme des aktiven Profils und alle Tastenkürzel.
+//! Custom tooltip for the tray icon. The built-in one only holds 127 characters, too few for the
+//! displays of the active profile and all hotkeys.
 
 use crate::profile::{Config, Profile};
 use crate::{commands, ui};
@@ -12,31 +12,31 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// So viele weitere Profile werden aufgezählt, damit der Tooltip auf den Bildschirm passt.
+/// How many other profiles are listed, so that the tooltip fits on the screen.
 const MAX_OTHERS: usize = 12;
-/// Breiteste Zeile bei 96 dpi; längere werden umbrochen.
+/// Widest line at 96 dpi; longer ones are wrapped.
 const MAX_WIDTH: i32 = 480;
 
-/// Text zum aktiven Profil (mit Bildschirmen) und zu den weiteren Profilen, je mit Tastenkürzel.
+/// Text for the active profile (with displays) and the other profiles, each with its hotkey.
 pub fn text(cfg: &Config, active: Option<usize>) -> String {
     if cfg.profiles.is_empty() {
-        return "Noch keine Profile. Rechtsklick → „Als Profil speichern…“".into();
+        return "No profiles yet. Right-click → “Save as profile…”".into();
     }
     let mut lines = Vec::new();
     match active.and_then(|i| cfg.profiles.get(i)) {
         Some(p) => {
-            lines.push(format!("Aktiv: {}", with_hotkey(p)));
+            lines.push(format!("Active: {}", with_hotkey(p)));
             lines.extend(p.displays.iter().map(|d| format!("• {}", commands::monitor_label(d))));
         }
-        None => lines.push("Kein gespeichertes Profil aktiv".into()),
+        None => lines.push("No saved profile active".into()),
     }
     let others: Vec<&Profile> = cfg.profiles.iter().enumerate().filter(|(i, _)| Some(*i) != active).map(|(_, p)| p).collect();
     if !others.is_empty() {
         lines.push(String::new());
-        lines.push(if active.is_some() { "Weitere Profile:" } else { "Profile:" }.into());
+        lines.push(if active.is_some() { "Other profiles:" } else { "Profiles:" }.into());
         lines.extend(others.iter().take(MAX_OTHERS).map(|p| format!("• {}", with_hotkey(p))));
         if others.len() > MAX_OTHERS {
-            lines.push(format!("… und {} weitere", others.len() - MAX_OTHERS));
+            lines.push(format!("… and {} more", others.len() - MAX_OTHERS));
         }
     }
     lines.join("\r\n")
@@ -45,11 +45,11 @@ pub fn text(cfg: &Config, active: Option<usize>) -> String {
 fn with_hotkey(p: &Profile) -> String {
     match p.hotkey.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
         Some(h) => format!("{} ({h})", p.name),
-        None => format!("{} (kein Tastenkürzel)", p.name),
+        None => format!("{} (no hotkey)", p.name),
     }
 }
 
-/// Obere linke Ecke: mittig über `icon`, sonst darunter, immer innerhalb von `work`.
+/// Top left corner: centered above `icon`, otherwise below, always inside `work`.
 fn position(icon: &RECT, size: (i32, i32), work: &RECT, gap: i32) -> (i32, i32) {
     let (w, h) = size;
     let x = (icon.left + icon.right - w) / 2;
@@ -59,12 +59,12 @@ fn position(icon: &RECT, size: (i32, i32), work: &RECT, gap: i32) -> (i32, i32) 
 }
 
 thread_local! {
-    /// Offenes Tooltip-Fenster und seine Schrift. Beides gibt es nur, solange es sichtbar ist.
+    /// Open tooltip window and its font. Both exist only while it is visible.
     static OPEN: Cell<Option<(HWND, HFONT)>> = const { Cell::new(None) };
 }
 
-/// Zeigt den Tooltip am Symbol, ohne bekannte Lage am Mauszeiger.
-#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` geht nur an Windows
+/// Shows the tooltip at the icon, or at the mouse pointer if the icon position is unknown.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` is only passed to Windows
 pub fn show(owner: HWND, text: &str, icon: Option<RECT>) {
     hide();
     unsafe {
@@ -75,7 +75,7 @@ pub fn show(owner: HWND, text: &str, icon: Option<RECT>) {
         });
         let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };
         InitCommonControlsEx(&icc);
-        // Gleich am Symbol anlegen, damit Windows die Skalierung des richtigen Bildschirms nennt.
+        // Create it at the icon right away so that Windows reports the scaling of the right display.
         let tip = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             TOOLTIPS_CLASSW,
@@ -115,10 +115,10 @@ pub fn show(owner: HWND, text: &str, icon: Option<RECT>) {
         let tool_ptr = &tool as *const TTTOOLINFOW as isize;
         SendMessageW(tip, TTM_ADDTOOLW, 0, tool_ptr);
 
-        // Erst anzeigen, dann verschieben: die Größe steht erst mit dem Text im Fenster fest.
-        // Gezeichnet wird es ohnehin erst danach.
+        // Show first, then move: the size is only known once the text is in the window.
+        // It is not painted until afterwards anyway.
         let track = |x: i32, y: i32| {
-            // Beide Koordinaten in einem Wert; Bildschirme links vom Hauptbildschirm sind negativ.
+            // Both coordinates in one value; displays left of the primary one are negative.
             SendMessageW(tip, TTM_TRACKPOSITION, 0, ((y as u16 as u32) << 16 | x as u16 as u32) as isize);
         };
         track(icon.left, icon.top);
@@ -149,7 +149,7 @@ mod tests {
 
     fn profile(name: &str, hotkey: Option<&str>) -> Profile {
         let display = ProfileDisplay {
-            monitor: MonitorId { name: format!("{name}-Schirm"), output_technology: 5, ..Default::default() },
+            monitor: MonitorId { name: format!("{name} screen"), output_technology: 5, ..Default::default() },
             mode: DisplayMode { width: 3840, height: 2160, refresh_num: 120, refresh_den: 1, ..Default::default() },
             ..Default::default()
         };
@@ -161,46 +161,46 @@ mod tests {
     }
 
     #[test]
-    fn aktives_profil_mit_details_und_weitere_mit_kuerzel() {
-        let cfg = config(vec![profile("Monitor", Some("Ctrl+F1")), profile("TV", Some("Ctrl+F2")), profile("Beide", Some(" "))]);
+    fn active_profile_with_details_and_others_with_hotkey() {
+        let cfg = config(vec![profile("Monitor", Some("Ctrl+F1")), profile("TV", Some("Ctrl+F2")), profile("Both", Some(" "))]);
         let details = commands::monitor_label(&cfg.profiles[1].displays[0]);
         assert_eq!(
             text(&cfg, Some(1)),
             format!(
-                "Aktiv: TV (Ctrl+F2)\r\n• {details}\r\n\r\nWeitere Profile:\r\n• Monitor (Ctrl+F1)\r\n• Beide (kein Tastenkürzel)"
+                "Active: TV (Ctrl+F2)\r\n• {details}\r\n\r\nOther profiles:\r\n• Monitor (Ctrl+F1)\r\n• Both (no hotkey)"
             )
         );
-        // Ohne aktives Profil stehen alle in der Liste.
+        // Without an active profile, all of them are in the list.
         assert_eq!(
             text(&cfg, None),
-            "Kein gespeichertes Profil aktiv\r\n\r\nProfile:\r\n• Monitor (Ctrl+F1)\r\n• TV (Ctrl+F2)\r\n• Beide (kein Tastenkürzel)"
+            "No saved profile active\r\n\r\nProfiles:\r\n• Monitor (Ctrl+F1)\r\n• TV (Ctrl+F2)\r\n• Both (no hotkey)"
         );
     }
 
     #[test]
-    fn einziges_oder_kein_profil() {
-        assert!(!text(&config(vec![profile("TV", None)]), Some(0)).contains("Weitere"));
-        assert!(text(&Config::default(), None).starts_with("Noch keine Profile"));
+    fn single_or_no_profile() {
+        assert!(!text(&config(vec![profile("TV", None)]), Some(0)).contains("Other"));
+        assert!(text(&Config::default(), None).starts_with("No profiles yet"));
     }
 
     #[test]
-    fn lange_liste_wird_gekuerzt() {
+    fn long_list_is_shortened() {
         let many = |n: usize| config((0..n).map(|i| profile(&format!("P{i}"), None)).collect());
-        assert!(text(&many(MAX_OTHERS + 3), Some(0)).ends_with("… und 2 weitere"));
-        assert!(!text(&many(MAX_OTHERS + 1), Some(0)).contains("… und"));
+        assert!(text(&many(MAX_OTHERS + 3), Some(0)).ends_with("… and 2 more"));
+        assert!(!text(&many(MAX_OTHERS + 1), Some(0)).contains("… and"));
     }
 
     #[test]
-    fn position_bleibt_auf_dem_bildschirm() {
+    fn position_stays_on_the_screen() {
         let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
-        // Taskleiste unten, Symbol nahe am rechten Rand.
+        // Taskbar at the bottom, icon close to the right edge.
         let icon = RECT { left: 1880, top: 1048, right: 1904, bottom: 1072 };
         assert_eq!(position(&icon, (300, 100), &work, 8), (1620, 940));
-        // Taskleiste oben: darunter.
+        // Taskbar at the top: below it.
         let work = RECT { left: 0, top: 40, right: 1920, bottom: 1080 };
         let icon = RECT { left: 1000, top: 8, right: 1024, bottom: 32 };
         assert_eq!(position(&icon, (300, 100), &work, 8), (862, 40));
-        // Bildschirm links vom Hauptbildschirm.
+        // Display left of the primary one.
         let work = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
         let icon = RECT { left: -1918, top: 1048, right: -1894, bottom: 1072 };
         assert_eq!(position(&icon, (300, 100), &work, 8), (-1920, 940));

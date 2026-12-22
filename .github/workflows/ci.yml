@@ -1,9 +1,9 @@
 name: CI
 
-# Bei jedem Push (alle Branches): Clippy, Tests, Release-Build.
-# Kein eigener pull_request-Trigger: PRs aus diesem Repo zeigen den Push-Lauf ohnehin an,
-# sonst liefe die CI pro PR-Push doppelt.
-# Bei einem Tag `v*` (z. B. v0.2.0) zusätzlich ein GitHub-Release mit beiden Exe-Dateien.
+# On every push (all branches): Clippy, tests, release build.
+# No separate pull_request trigger: PRs from this repo show the push run anyway,
+# otherwise CI would run twice per PR push.
+# For a tag `v*` (e.g. v0.2.0) also a GitHub release with both exe files.
 on:
   push:
     branches: ["**"]
@@ -18,12 +18,12 @@ env:
 
 jobs:
   build:
-    name: Clippy, Tests, Release-Build
+    name: Clippy, tests, release build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Rust-Toolchain (stable, MSVC)
+      - name: Rust toolchain (stable, MSVC)
         shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -38,7 +38,7 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
-      - name: Release-Build
+      - name: Release build
         run: cargo build --release --locked
 
       - uses: actions/upload-artifact@v7
@@ -50,7 +50,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: GitHub-Release
+    name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
@@ -59,12 +59,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Schutz vor Versehen: Tag v1.2.3 muss zur Version in Cargo.toml passen.
-      - name: Tag gegen Cargo.toml prüfen
+      # Guard against mistakes: tag v1.2.3 must match the version in Cargo.toml.
+      - name: Check tag against Cargo.toml
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME passt nicht zur Cargo.toml-Version $version"
+            echo "::error::Tag $GITHUB_REF_NAME does not match the Cargo.toml version $version"
             exit 1
           fi
 
@@ -73,9 +73,9 @@ jobs:
           name: displayswitch-windows-x64
           path: dist
 
-      # Über die GitHub-Seite angelegte Releases gibt es hier schon: nur die Dateien anhängen,
-      # die selbst geschriebene Beschreibung bleibt. Sonst neu anlegen, mit automatischer Liste.
-      - name: Release anlegen oder ergänzen
+      # Releases created on the GitHub page already exist here: only attach the files and keep the
+      # hand-written description. Otherwise create a new one with the automatic list.
+      - name: Create or complete the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
