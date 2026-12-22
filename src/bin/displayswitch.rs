@@ -3,13 +3,16 @@
 #![windows_subsystem = "windows"]
 
 use displayswitch::commands::{self, Command};
-use displayswitch::{profile, tray, ui};
+use displayswitch::{profile, tray, ui, update};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config_path = profile::default_config_path();
+    if args == [update::AFTER_UPDATE_ARG] {
+        std::process::exit(tray::run(true));
+    }
     let code = match commands::parse(&args) {
-        Ok(None) => tray::run(),
+        Ok(None) => tray::run(false),
         Ok(Some(Command::Apply(name))) => match commands::apply_by_name(&config_path, &name) {
             Ok((_, previous)) => {
                 let seconds = profile::load(&config_path).map(|c| c.confirm_revert_seconds).unwrap_or(0);

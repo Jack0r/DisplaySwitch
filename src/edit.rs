@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn validation_before_saving() {
         let named = |name: &str, hotkey: Option<&str>| Profile { name: name.into(), hotkey: hotkey.map(Into::into), displays: vec![] };
-        let check = |profiles: Vec<Profile>| validate(&Config { confirm_revert_seconds: 0, profiles }).map_err(|(i, _)| i);
+        let check = |profiles: Vec<Profile>| validate(&Config { profiles, ..Default::default() }).map_err(|(i, _)| i);
         assert_eq!(check(vec![named("A", Some("Ctrl+Alt+F9")), named("B", None), named("C", Some(" "))]), Ok(()));
         assert_eq!(check(vec![named("A", None), named("  ", None)]), Err(1));
         assert_eq!(check(vec![named("tv", None), named("TV ", None)]), Err(1));
