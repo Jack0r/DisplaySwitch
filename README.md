@@ -34,7 +34,18 @@ Weitere Menüpunkte:
   entfernt es. Doppelt vergebene oder von einem anderen Programm belegte Kombinationen werden
   abgelehnt. Das Feld kennt keine Win-Taste: Kürzel mit `Win` nur in der JSON-Datei eintragen
   (sie bleiben erhalten, solange man sie im Dialog nicht ändert).
-- **Konfiguration bearbeiten** öffnet die JSON-Datei. Änderungen gelten nach dem Speichern sofort.
+- **Konfiguration bearbeiten…** öffnet ein Fenster mit allen Einstellungen:
+  - je Profil Name, Tastenkürzel, Reihenfolge und Hauptbildschirm,
+  - je Bildschirm eines Profils Auflösung, Bildwiederholrate und Drehung,
+  - allgemein die Rückfrage „Behalten?“ und den Autostart.
+
+  Geschrieben wird erst mit „Speichern“. Geänderte Bildschirm-Einstellungen wirken beim nächsten
+  Umschalten auf das Profil. Alle Auflösungen eines Bildschirms nennt Windows nur, solange er aktiv
+  ist; bei einem abgeschalteten stehen nur die gespeicherte und die empfohlene zur Wahl. Für die
+  volle Auswahl also erst auf ein Profil mit diesem Bildschirm umschalten. Wer gewagte Modi
+  ausprobiert, schaltet vorher am besten die Rückfrage ein.
+  Solange das Fenster offen ist, reagieren die Tastenkürzel nicht. „JSON-Datei öffnen“ führt zur
+  Datei selbst; ist sie fehlerhaft, öffnet sie sich gleich.
 - **Mit Windows starten** legt einen Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` an.
   Das ist der einzige Registry-Zugriff der App.
 
@@ -59,6 +70,9 @@ PowerShell bzw. cmd keinen Rückgabewert. Für Skripte daher `displayswitch-cli.
 
 ## Konfigurationsdatei
 
+Alles bis auf `Win`-Kürzel lässt sich auch im Fenster „Konfiguration bearbeiten…“ einstellen.
+Änderungen an der Datei gelten nach dem Speichern sofort.
+
 ```json
 {
   "confirm_revert_seconds": 0,
@@ -77,7 +91,9 @@ PowerShell bzw. cmd keinen Rückgabewert. Für Skripte daher `displayswitch-cli.
 - `confirm_revert_seconds`: Bei einem Wert größer 0 fragt die App nach dem Umschalten
   „Behalten?“ und schaltet ohne Antwort nach dieser Zeit zurück. Standard ist `0` (aus).
   `displayswitch-cli.exe` fragt nie, damit Skripte nicht hängen bleiben.
-- `displays` wird von „Speichern“ geschrieben und muss nicht von Hand bearbeitet werden.
+- `displays` wird von „Speichern“ geschrieben und muss nicht von Hand bearbeitet werden. Nach dem
+  Ändern von Auflösung oder Bildwiederholrate im Fenster fehlt dort `signal`: Das genaue Timing
+  bestimmt dann Windows beim Umschalten.
 
 ## Wie es funktioniert
 

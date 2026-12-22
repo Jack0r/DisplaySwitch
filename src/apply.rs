@@ -4,8 +4,10 @@
 //! Windows testbar; `capture`, `available_targets`, `apply` und `revert` sprechen mit Windows.
 
 use crate::ccd::{self, Luid, ModeInfo, PathInfo, PathSourceInfo, PathTargetInfo, RawConfig, Rational, SourceMode, VideoSignalInfo};
+use crate::edit::ModeOption;
 use crate::profile::{DisplayMode, MonitorId, Profile, ProfileDisplay, Signal};
 use std::fmt;
+use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, EnumDisplaySettingsExW};
 
 /// Ein Bildschirm, den Windows gerade ansteuern könnte (angeschlossen und erkannt).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,6 +269,9 @@ pub fn without_modes(cfg: &RawConfig) -> RawConfig {
 /// Toleranz beim Vergleich der Bildwiederholrate: 59,94 und 60 Hz gelten als gleich,
 /// 60 und 120 Hz nicht.
 const REFRESH_TOLERANCE_HZ: f64 = 0.5;
+/// Ohne gespeichertes Timing (Rate im Dialog gewählt) kennt das Profil nur ganze Hz, wie Windows
+/// sie auflistet: „143“ kann 143,98 Hz sein.
+const REFRESH_TOLERANCE_CHOSEN_HZ: f64 = 0.999;
 
 /// Ist das Profil gerade aktiv? Gleiche Bildschirme, Positionen, Auflösungen und Hz.
 pub fn profile_matches(profile: &Profile, current: &[ProfileDisplay]) -> bool {
@@ -278,9 +283,9 @@ pub fn profile_matches(profile: &Profile, current: &[ProfileDisplay]) -> bool {
     let Ok(assigned) = assign(&wants, &candidates) else { return false };
     profile.displays.iter().zip(assigned).all(|(d, i)| {
         let (a, b) = (&d.mode, &current[i].mode);
-        let same_hz = a.refresh_den == 0
-            || b.refresh_den == 0
-            || (a.refresh_hz() - b.refresh_hz()).abs() <= REFRESH_TOLERANCE_HZ;
+        let tolerance = if a.signal.is_some() { REFRESH_TOLERANCE_HZ } else { REFRESH_TOLERANCE_CHOSEN_HZ };
+        let same_hz =
+            a.refresh_den == 0 || b.refresh_den == 0 || (a.refresh_hz() - b.refresh_hz()).abs() <= tolerance;
         (a.x, a.y, a.width, a.height, a.rotation) == (b.x, b.y, b.width, b.height, b.rotation) && same_hz
     })
 }
@@ -361,6 +366,78 @@ pub fn current_displays() -> Result<Vec<ProfileDisplay>, String> {
     Ok(capture(&ccd::query(ccd::QDC_ONLY_ACTIVE_PATHS)?))
 }
 
+/// Ein angeschlossener Bildschirm und was man an ihm einstellen kann (für den Dialog).
+#[derive(Clone, Debug)]
+pub struct Screen {
+    pub monitor: MonitorId,
+    pub active: bool,
+    /// Bei aktiven Bildschirmen alle Modi laut Treiber. Für abgeschaltete nennt Windows nur
+    /// den bevorzugten Modus.
+    pub modes: Vec<ModeOption>,
+}
+
+pub fn screens() -> Result<Vec<Screen>, String> {
+    let all = ccd::query(ccd::QDC_ALL_PATHS)?;
+    Ok(available_targets(&all)
+        .into_iter()
+        .map(|t| {
+            let source = all.paths.iter().find(|p| {
+                p.flags & ccd::PATH_ACTIVE != 0 && p.target.adapter_id == t.adapter_id && p.target.id == t.target_id
+            });
+            let mut modes =
+                source.and_then(|p| ccd::source_gdi_name(t.adapter_id, p.source.id)).map(|n| driver_modes(&n)).unwrap_or_default();
+            if modes.is_empty()
+                && let Some((width, height, rate)) = ccd::preferred_mode(t.adapter_id, t.target_id)
+            {
+                // 0/0 heißt für Windows „Rate selbst wählen“; andere Werte mit 0 sind nicht vorgesehen.
+                let rate = if rate.num == 0 { Rational::default() } else { rate };
+                modes.push(ModeOption { width, height, refresh_num: rate.num, refresh_den: rate.den });
+            }
+            Screen { monitor: t.monitor, active: source.is_some(), modes }
+        })
+        .collect())
+}
+
+/// Vom Treiber angebotene Modi einer aktiven Quelle, ohne Drehung, Zeilensprung und Kleinstformate.
+fn driver_modes(gdi_name: &[u16; 32]) -> Vec<ModeOption> {
+    const DM_INTERLACED: u32 = 0x2;
+    let mut out: Vec<ModeOption> = Vec::new();
+    for i in 0.. {
+        let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+        dm.dmSize = size_of::<DEVMODEW>() as u16;
+        if unsafe { EnumDisplaySettingsExW(gdi_name.as_ptr(), i, &mut dm, 0) } == 0 {
+            break;
+        }
+        // SAFETY: Bei Bildschirmen sind in beiden Unions die Anzeige-Felder gültig.
+        let (orientation, flags) = unsafe { (dm.Anonymous1.Anonymous2.dmDisplayOrientation, dm.Anonymous2.dmDisplayFlags) };
+        // Geliefert werden die Modi in der aktuellen Drehung (0–3 im Uhrzeigersinn, ungerade = hochkant).
+        let (w, h) = if orientation % 2 == 1 {
+            (dm.dmPelsHeight, dm.dmPelsWidth)
+        } else {
+            (dm.dmPelsWidth, dm.dmPelsHeight)
+        };
+        if dm.dmBitsPerPel != 32 || flags & DM_INTERLACED != 0 || w < 800 || h < 600 || dm.dmDisplayFrequency <= 1 {
+            continue;
+        }
+        let mode = ModeOption::from_whole_hz(w, h, dm.dmDisplayFrequency);
+        if !out.contains(&mode) {
+            out.push(mode);
+        }
+    }
+    out
+}
+
+/// Sucht zu jedem Bildschirm des Profils den angeschlossenen; `None` = gerade nicht gefunden.
+pub fn match_screens<'a>(profile: &Profile, screens: &'a [Screen]) -> Vec<Option<&'a Screen>> {
+    let wants: Vec<&MonitorId> = profile.displays.iter().map(|d| &d.monitor).collect();
+    let candidates: Vec<&MonitorId> = screens.iter().map(|s| &s.monitor).collect();
+    match assign(&wants, &candidates) {
+        Ok(found) => found.into_iter().map(|i| Some(&screens[i])).collect(),
+        // Fehlt einer, die übrigen trotzdem einzeln zuordnen.
+        Err(_) => wants.iter().map(|w| assign(&[w], &candidates).ok().map(|f| &screens[f[0]])).collect(),
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     AlreadyActive,
@@ -396,7 +473,7 @@ pub fn apply(profile: &Profile) -> Result<(Outcome, RawConfig), String> {
             continue;
         }
         match ccd::set(&cfg.paths, &cfg.modes, APPLY_FLAGS) {
-            0 => return Ok((outcome, previous)),
+            0 => return Ok((checked_outcome(profile, outcome), previous)),
             rc => last_error = rc,
         }
     }
@@ -410,6 +487,26 @@ pub fn apply(profile: &Profile) -> Result<(Outcome, RawConfig), String> {
         }
     }
     Err(format!("Windows hat das Profil „{}“ abgelehnt ({}).", profile.name, ccd::describe_error(last_error)))
+}
+
+/// Im Dialog gewählte Modi haben kein gespeichertes Timing. Dann ist die Rate für Windows nur ein
+/// Wunsch, den es stillschweigend ändern darf – deshalb nachsehen, was wirklich eingestellt ist.
+fn checked_outcome(profile: &Profile, outcome: Outcome) -> Outcome {
+    if outcome != Outcome::Applied || profile.displays.iter().all(|d| d.mode.signal.is_some()) {
+        return outcome;
+    }
+    current_displays().map_or(Outcome::Applied, |current| outcome_for(profile, &current))
+}
+
+fn outcome_for(profile: &Profile, current: &[ProfileDisplay]) -> Outcome {
+    if profile_matches(profile, current) {
+        return Outcome::Applied;
+    }
+    let mut any_rate = profile.clone();
+    for d in &mut any_rate.displays {
+        d.mode.refresh_den = 0;
+    }
+    if profile_matches(&any_rate, current) { Outcome::AppliedWithWindowsTiming } else { Outcome::AppliedWithWindowsModes }
 }
 
 /// Stellt eine mit `apply` gesicherte Konfiguration wieder her (gleiche Sitzung, LUIDs gültig).
@@ -669,5 +766,38 @@ mod tests {
         at5994.mode.refresh_num = 60000;
         at5994.mode.refresh_den = 1001;
         assert!(profile_matches(&tv60, &[at5994]));
+    }
+
+    #[test]
+    fn gewaehlter_modus_ohne_timing() {
+        let mut chosen = display(tv(), 1, 0);
+        chosen.mode.signal = None;
+        chosen.mode.refresh_num = 143;
+        let p = profile("TV 144", vec![chosen]);
+        // Ohne Timing gibt es nur den Quell-Modus; die gewünschte Rate steht im Pfad.
+        let cfg = build(&p, &[target(tv(), 1, 20, &[0, 1])]).unwrap();
+        assert_eq!(cfg.modes.len(), 1);
+        assert_eq!(cfg.paths[0].target.mode_info_idx, ccd::MODE_IDX_INVALID);
+        assert_eq!(cfg.paths[0].target.refresh_rate, Rational { num: 143, den: 1 });
+
+        let mut now = display(tv(), 1, 0);
+        now.mode.refresh_num = 143_981;
+        now.mode.refresh_den = 1000;
+        assert_eq!(outcome_for(&p, &[now.clone()]), Outcome::Applied);
+        now.mode.refresh_num = 60_000;
+        assert_eq!(outcome_for(&p, &[now.clone()]), Outcome::AppliedWithWindowsTiming);
+        now.mode.width = 1280;
+        assert_eq!(outcome_for(&p, &[now]), Outcome::AppliedWithWindowsModes);
+    }
+
+    #[test]
+    fn bildschirme_fuer_den_dialog_zuordnen() {
+        let screen = |monitor| Screen { monitor, active: true, modes: vec![] };
+        let p = profile("Beide", vec![display(tv(), 0, 0), display(monitor_dell(), 1, 1920)]);
+        let names = |screens: &[Screen]| -> Vec<Option<String>> {
+            match_screens(&p, screens).into_iter().map(|s| s.map(|s| s.monitor.name.clone())).collect()
+        };
+        assert_eq!(names(&[screen(monitor_dell()), screen(tv())]), [Some("LG TV".into()), Some("DELL U2720Q".into())]);
+        assert_eq!(names(&[screen(monitor_dell())]), [None, Some("DELL U2720Q".into())]);
     }
 }
