@@ -4,6 +4,8 @@
 
 - The settings window now shows the version and the license of the app, with links to the license
   texts and the source code.
+- The exe files now come with a signed attestation from GitHub. It proves that they were built from
+  the source code in this repository. The README explains how to check it.
 
 ## 0.4.1
 
