@@ -73,9 +73,15 @@ jobs:
           name: displayswitch-windows-x64
           path: dist
 
-      - uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            dist/displayswitch.exe
-            dist/displayswitch-cli.exe
-          generate_release_notes: true
+      # Über die GitHub-Seite angelegte Releases gibt es hier schon: nur die Dateien anhängen,
+      # die selbst geschriebene Beschreibung bleibt. Sonst neu anlegen, mit automatischer Liste.
+      - name: Release anlegen oder ergänzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(dist/displayswitch.exe dist/displayswitch-cli.exe)
+          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --generate-notes
+          fi
