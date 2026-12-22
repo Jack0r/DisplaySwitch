@@ -1,4 +1,4 @@
-//! Dialog „Konfiguration bearbeiten“: Profile und allgemeine Einstellungen in einem Fenster.
+//! Dialog „Einstellungen“: Profile und allgemeine Einstellungen in einem Fenster.
 //!
 //! Bearbeitet wird eine Kopie, geschrieben erst bei „Speichern“. Der Zustand liegt in einem
 //! thread_local; Ausleihen werden nie über Aufrufe an Bedienelemente gehalten, weil diese die
@@ -272,7 +272,7 @@ fn show_screen() {
             let empty = with(|d| d.entries.is_empty());
             set_text(
                 ID_SCREEN_INFO,
-                if empty { "Noch keine Profile. Neue entstehen im Tray-Menü über „Aktuelle Konfiguration als Profil speichern…“." } else { "" },
+                if empty { "Noch keine Profile. Neue entstehen im Tray-Menü über „Als Profil speichern…“." } else { "" },
             );
         }
     });
@@ -670,7 +670,7 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
         let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         let ex = WS_EX_DLGMODALFRAME | WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let title = ui::wide(&format!("Konfiguration bearbeiten – {}", ui::APP_TITLE));
+        let title = ui::wide(&format!("Einstellungen – {}", ui::APP_TITLE));
         let dlg = CreateWindowExW(ex, class.as_ptr(), title.as_ptr(), style, sw / 2, sh / 2, 0, 0, owner, null_mut(), hinst, null());
         if dlg.is_null() {
             return Err("Das Fenster zum Bearbeiten konnte nicht erstellt werden.".into());

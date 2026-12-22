@@ -8,5 +8,6 @@ pub mod edit;
 pub mod hotkeys;
 pub mod profile;
 pub mod settings;
+pub mod tooltip;
 pub mod tray;
 pub mod ui;
