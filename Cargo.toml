@@ -1,6 +1,6 @@
 [package]
 name = "displayswitch"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 description = "Small portable tray app for switching display profiles on Windows"
 license = "GPL-3.0-only"

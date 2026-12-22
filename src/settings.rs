@@ -7,7 +7,7 @@
 use crate::apply::{self, Screen};
 use crate::edit::{self, ModeOption};
 use crate::profile::{self, Config, NAME_MAX_CHARS, Profile, ProfileDisplay};
-use crate::{ccd, hotkeys, ui};
+use crate::{ccd, hotkeys, ui, update};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
@@ -15,7 +15,8 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    BST_CHECKED, HKM_GETHOTKEY, HKM_SETHOTKEY, ICC_HOTKEY_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+    BST_CHECKED, HKM_GETHOTKEY, HKM_SETHOTKEY, ICC_HOTKEY_CLASS, ICC_LINK_CLASS, INITCOMMONCONTROLSEX,
+    InitCommonControlsEx, NM_CLICK, NM_RETURN, NMHDR, NMLINK,
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
@@ -49,6 +50,7 @@ const ID_SECONDS: i32 = 131;
 const ID_AUTOSTART: i32 = 132;
 const ID_UPDATES: i32 = 133;
 const ID_JSON: i32 = 140;
+const ID_ABOUT: i32 = 141;
 
 /// Controls that only make sense with a selected profile.
 const PROFILE_CONTROLS: [i32; 5] = [ID_DELETE, ID_NAME, ID_HOTKEY, ID_HOTKEY_CLEAR, ID_SCREEN];
@@ -61,6 +63,20 @@ const MAX_CONFIRM_SECONDS: u32 = 999;
 const EM_LIMITTEXT: u32 = 0x00C5;
 const SS_NOPREFIX: u32 = 0x80;
 const SS_ETCHEDHORZ: u32 = 0x10;
+
+const PROJECT_URL: &str = "https://github.com/Jack0r/DisplaySwitch";
+
+/// Version and license, with links in the markup of the SysLink control.
+fn about_text() -> String {
+    format!(
+        "{} {} – Copyright © 2026 Robin Hielscher\n\
+         Free software under the <a href=\"{PROJECT_URL}/blob/master/LICENSE\">GNU GPL 3.0</a>, without any warranty – \
+         <a href=\"{PROJECT_URL}/blob/master/THIRD-PARTY-LICENSES.txt\">Third-party licenses</a> – \
+         <a href=\"{PROJECT_URL}\">Source code</a>",
+        ui::APP_TITLE,
+        update::CURRENT_VERSION
+    )
+}
 
 struct Entry {
     profile: Profile,
@@ -543,6 +559,15 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             0
         }
+        WM_NOTIFY => {
+            unsafe {
+                let header = &*(lparam as *const NMHDR);
+                if header.idFrom == ID_ABOUT as usize && matches!(header.code, NM_CLICK | NM_RETURN) {
+                    ui::open_url(hwnd, &(*(lparam as *const NMLINK)).item.szUrl);
+                }
+            }
+            0
+        }
         // Alt+letter on a label: IsDialogMessage asks the window to set the focus.
         // Otherwise only the window procedure of real dialog templates would do that.
         WM_NEXTDLGCTL => {
@@ -570,7 +595,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 // Building the window
 
 const WIDTH: i32 = 640;
-const HEIGHT: i32 = 452;
+const HEIGHT: i32 = 516;
 
 /// Creates all controls. Sizes in pixels at 96 dpi; the order is the tab order.
 fn create_controls(dlg: HWND, font: HFONT, px: impl Fn(i32) -> i32) {
@@ -637,9 +662,12 @@ fn create_controls(dlg: HWND, font: HFONT, px: impl Fn(i32) -> i32) {
     make("BUTTON", "Start with &Windows", CHECK, 24, 376, 200, 22, ID_AUTOSTART);
     make("BUTTON", "Loo&k for updates every day", CHECK, 240, 376, 370, 22, ID_UPDATES);
 
-    make("BUTTON", "Open &JSON file", BUTTON, 12, 414, 140, 26, ID_JSON);
-    make("BUTTON", "Save", DEFAULT_BUTTON, 440, 414, 90, 26, IDOK);
-    make("BUTTON", "Cancel", BUTTON, 538, 414, 90, 26, IDCANCEL);
+    make("BUTTON", "About", GROUP, 12, 408, 616, 60, -1);
+    make("SysLink", &about_text(), WS_TABSTOP, 24, 426, 592, 36, ID_ABOUT);
+
+    make("BUTTON", "Open &JSON file", BUTTON, 12, 478, 140, 26, ID_JSON);
+    make("BUTTON", "Save", DEFAULT_BUTTON, 440, 478, 90, 26, IDOK);
+    make("BUTTON", "Cancel", BUTTON, 538, 478, 90, 26, IDCANCEL);
     unsafe {
         SendMessageW(name, EM_LIMITTEXT, NAME_MAX_CHARS, 0);
         SendMessageW(seconds, EM_LIMITTEXT, 3, 0);
@@ -668,7 +696,10 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
         wc.hbrBackground = (COLOR_BTNFACE + 1) as usize as HBRUSH;
         wc.lpszClassName = class.as_ptr();
         RegisterClassExW(&wc); // fails the second time (class exists) – harmless
-        let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_HOTKEY_CLASS };
+        let icc = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_HOTKEY_CLASS | ICC_LINK_CLASS,
+        };
         InitCommonControlsEx(&icc);
 
         // First create it invisibly in the middle of the primary display so Windows reports its scaling.
