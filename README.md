@@ -15,7 +15,7 @@ werden abgeschaltet.
 1. Die Bildschirme in Windows wie gewünscht einstellen, z. B. mit Win+P → „Nur PC-Bildschirm“
    oder in Einstellungen → Anzeige.
 2. `displayswitch.exe` starten. Im Infobereich der Taskleiste erscheint das Symbol.
-   Rechtsklick → **„Aktuelle Konfiguration als Profil speichern…“** und einen Namen eingeben
+   Rechtsklick → **„Als Profil speichern…“** und einen Namen eingeben
    (z. B. „Monitor“).
 3. Für jede weitere Einstellung wiederholen (z. B. „TV“).
 
@@ -29,15 +29,14 @@ Danach gibt es vier Wege umzuschalten:
 | Kommandozeile | siehe unten |
 
 Weitere Menüpunkte:
-- **Profile verwalten** → Profil → **Umbenennen…**, **Tastenkürzel ändern…** oder **Löschen…**.
-  Beim Tastenkürzel drückt man die gewünschte Kombination einfach im Eingabefeld; „Kein Kürzel“
-  entfernt es. Doppelt vergebene oder von einem anderen Programm belegte Kombinationen werden
-  abgelehnt. Das Feld kennt keine Win-Taste: Kürzel mit `Win` nur in der JSON-Datei eintragen
-  (sie bleiben erhalten, solange man sie im Dialog nicht ändert).
-- **Konfiguration bearbeiten…** öffnet ein Fenster mit allen Einstellungen:
-  - je Profil Name, Tastenkürzel, Reihenfolge und Hauptbildschirm,
+- **Einstellungen…** öffnet ein Fenster:
+  - je Profil Name, Tastenkürzel, Reihenfolge und Hauptbildschirm, auch Löschen geht hier,
   - je Bildschirm eines Profils Auflösung, Bildwiederholrate und Drehung,
   - allgemein die Rückfrage „Behalten?“ und den Autostart.
+
+  Beim Tastenkürzel drückt man die gewünschte Kombination einfach im Eingabefeld. Das Feld kennt
+  keine Win-Taste: Kürzel mit `Win` nur in der JSON-Datei eintragen (sie bleiben erhalten, solange
+  man sie im Fenster nicht ändert).
 
   Geschrieben wird erst mit „Speichern“. Geänderte Bildschirm-Einstellungen wirken beim nächsten
   Umschalten auf das Profil. Alle Auflösungen eines Bildschirms nennt Windows nur, solange er aktiv
@@ -46,8 +45,11 @@ Weitere Menüpunkte:
   ausprobiert, schaltet vorher am besten die Rückfrage ein.
   Solange das Fenster offen ist, reagieren die Tastenkürzel nicht. „JSON-Datei öffnen“ führt zur
   Datei selbst; ist sie fehlerhaft, öffnet sie sich gleich.
-- **Mit Windows starten** legt einen Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` an.
-  Das ist der einzige Registry-Zugriff der App.
+  „Mit Windows starten“ legt einen Eintrag unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  an. Das ist der einzige Registry-Zugriff der App.
+
+Zeigt die Maus auf das Symbol, nennt ein Tooltip das aktive Profil mit Tastenkürzel und
+Bildschirmen, dazu die weiteren Profile mit ihren Kürzeln.
 
 ## Kommandozeile
 
@@ -70,7 +72,7 @@ PowerShell bzw. cmd keinen Rückgabewert. Für Skripte daher `displayswitch-cli.
 
 ## Konfigurationsdatei
 
-Alles bis auf `Win`-Kürzel lässt sich auch im Fenster „Konfiguration bearbeiten…“ einstellen.
+Alles bis auf `Win`-Kürzel lässt sich auch im Fenster „Einstellungen“ einstellen.
 Änderungen an der Datei gelten nach dem Speichern sofort.
 
 ```json
