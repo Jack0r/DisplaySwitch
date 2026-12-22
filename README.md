@@ -144,4 +144,6 @@ git push origin v0.2.0
 ```
 
 Der Workflow legt dann ein GitHub-Release mit `displayswitch.exe` und `displayswitch-cli.exe` an.
+Wurde das Release samt Tag schon auf der GitHub-Seite angelegt, hängt er nur die Dateien an und
+lässt die Beschreibung stehen.
 Passt der Tag nicht zur Version in `Cargo.toml`, bricht er ab.
