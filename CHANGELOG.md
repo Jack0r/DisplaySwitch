@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The exe files now come with a signed attestation from GitHub. It proves that they were built from
+  the source code in this repository. The README explains how to check it.
+
 ## 0.4.1
 
 - No changes to the app itself. This version is the first one that can be installed with the new update function.

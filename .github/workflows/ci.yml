@@ -57,6 +57,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Both for the attestation: sign it with the identity of this workflow, and store it.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
 
@@ -64,6 +67,15 @@ jobs:
         with:
           name: displayswitch-windows-x64
           path: dist
+
+      # Signed proof that these files were built by this workflow from this commit. It comes before the
+      # draft, so there is never a draft without it.
+      - name: Attest the origin of the exe files
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/displayswitch.exe
+            dist/displayswitch-cli.exe
 
       # A published version is never touched. An existing draft gets the new files and keeps its
       # description.
