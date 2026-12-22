@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- Updates: the app looks for a new version on GitHub once a day (can be turned off) and installs it
+  after you confirm.
 - The app, the documentation and the code are now in English. Existing configuration files keep
   working, including German key names such as `Strg`.
 - DisplaySwitch is now licensed under GPL-3.0.

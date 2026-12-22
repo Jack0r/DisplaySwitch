@@ -47,6 +47,7 @@ const ID_SCREEN_INFO: i32 = 125;
 const ID_CONFIRM: i32 = 130;
 const ID_SECONDS: i32 = 131;
 const ID_AUTOSTART: i32 = 132;
+const ID_UPDATES: i32 = 133;
 const ID_JSON: i32 = 140;
 
 /// Controls that only make sense with a selected profile.
@@ -412,6 +413,7 @@ fn save() -> bool {
     };
     let config = with(|d| Config {
         confirm_revert_seconds: seconds,
+        check_for_updates: is_checked(ID_UPDATES),
         profiles: d
             .entries
             .iter()
@@ -463,9 +465,10 @@ fn save() -> bool {
 
 /// Has anything been changed since the dialog was opened?
 fn is_dirty() -> bool {
-    let (autostart, seconds) = (is_checked(ID_AUTOSTART), confirm_seconds());
+    let (autostart, updates, seconds) = (is_checked(ID_AUTOSTART), is_checked(ID_UPDATES), confirm_seconds());
     with(|d| {
         autostart != d.autostart
+            || updates != d.loaded.check_for_updates
             || seconds != Ok(d.loaded.confirm_revert_seconds)
             || !d.entries.iter().map(|e| &e.profile).eq(d.loaded.profiles.iter())
     })
@@ -630,7 +633,8 @@ fn create_controls(dlg: HWND, font: HFONT, px: impl Fn(i32) -> i32) {
     make("BUTTON", "&Ask “Keep?” after switching and revert if there is no answer within", CHECK, 24, 352, 380, 22, ID_CONFIRM);
     let seconds = make("EDIT", "", EDIT | ES_NUMBER as u32, 408, 351, 44, 24, ID_SECONDS);
     make("STATIC", "seconds", 0, 458, 355, 90, 18, -1);
-    make("BUTTON", "Start with &Windows", CHECK, 24, 376, 300, 22, ID_AUTOSTART);
+    make("BUTTON", "Start with &Windows", CHECK, 24, 376, 200, 22, ID_AUTOSTART);
+    make("BUTTON", "Loo&k for updates every day", CHECK, 240, 376, 370, 22, ID_UPDATES);
 
     make("BUTTON", "Open &JSON file", BUTTON, 12, 414, 140, 26, ID_JSON);
     make("BUTTON", "Save", DEFAULT_BUTTON, 440, 414, 90, 26, IDOK);
@@ -712,6 +716,7 @@ pub fn run(owner: HWND, path: &Path, hotkey_free: fn(&str) -> bool) -> Result<Cl
             set_checked(ID_CONFIRM, seconds > 0);
             set_text(ID_SECONDS, &if seconds > 0 { seconds } else { DEFAULT_CONFIRM_SECONDS }.to_string());
             set_checked(ID_AUTOSTART, autostart);
+            set_checked(ID_UPDATES, with(|d| d.loaded.check_for_updates));
         });
         enable(ID_SECONDS, seconds > 0);
         select_profile(0);

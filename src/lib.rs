@@ -11,3 +11,4 @@ pub mod settings;
 pub mod tooltip;
 pub mod tray;
 pub mod ui;
+pub mod update;

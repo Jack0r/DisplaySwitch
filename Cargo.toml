@@ -1,6 +1,6 @@
 [package]
 name = "displayswitch"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Small portable tray app for switching display profiles on Windows"
 license = "GPL-3.0-only"
@@ -29,7 +29,9 @@ serde_json = "1"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",

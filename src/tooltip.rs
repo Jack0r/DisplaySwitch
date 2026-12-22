@@ -157,7 +157,7 @@ mod tests {
     }
 
     fn config(profiles: Vec<Profile>) -> Config {
-        Config { confirm_revert_seconds: 0, profiles }
+        Config { profiles, ..Default::default() }
     }
 
     #[test]
