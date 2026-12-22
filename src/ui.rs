@@ -79,14 +79,18 @@ pub fn confirm_or_revert(previous: Option<&RawConfig>, seconds: u32) -> Option<R
 /// `owner` is (as with the input window) only passed on to Windows, never dereferenced here.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn confirm(owner: HWND, text: &str) -> bool {
-    unsafe {
-        MessageBoxW(
-            owner,
-            wide(text).as_ptr(),
-            wide(APP_TITLE).as_ptr(),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
-        ) == IDYES
-    }
+    yes_no(owner, text, MB_ICONWARNING | MB_DEFBUTTON2)
+}
+
+/// Yes/no question about something harmless; “Yes” is preselected.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn question(owner: HWND, text: &str) -> bool {
+    yes_no(owner, text, MB_ICONQUESTION)
+}
+
+fn yes_no(owner: HWND, text: &str, style: MESSAGEBOX_STYLE) -> bool {
+    let style = MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST | style;
+    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide(APP_TITLE).as_ptr(), style) == IDYES }
 }
 
 thread_local! {

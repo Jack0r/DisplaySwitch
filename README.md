@@ -8,7 +8,7 @@ Small, portable Windows app for switching between display profiles, e.g. “moni
 “TV only”. A profile defines which displays are active, which of them is the primary display, and
 their resolution, refresh rate and orientation. Displays that are not needed are switched off.
 
-- Two exe files of about 420 KB (tray app) and 350 KB (command line), no installation and no
+- Two exe files of about 510 KB (tray app) and 350 KB (command line), no installation and no
   runtime required (Windows 10/11, x64).
 - The tray app only needs a few MB of memory when idle.
 - All settings are stored in `displayswitch.json` **next to the exe**. You can copy the folder to
@@ -47,7 +47,7 @@ Other menu items:
 - **Settings…** opens a window:
   - name, hotkey, order and primary display of each profile; profiles are also deleted here,
   - resolution, refresh rate and orientation of each display in a profile,
-  - in general, the “Keep?” prompt and autostart.
+  - in general, the “Keep?” prompt, autostart and the daily look for updates.
 
   To set a hotkey, simply press the combination in the input field. The field does not support the
   Win key: enter hotkeys with `Win` in the JSON file only (they are kept as long as you do not
@@ -63,8 +63,21 @@ Other menu items:
   “Start with Windows” creates an entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
   This is the only registry access of the app.
 
+- **Check for updates** looks for a newer version right away, see [Updates](#updates).
+
 When you point at the icon, a tooltip shows the active profile with its hotkey and displays, and
 the other profiles with their hotkeys.
+
+## Updates
+
+Once a day the tray app asks GitHub for the latest release. If there is a newer version, it shows a
+notification; a click on it or on “Update to …” in the menu offers to install it. After you confirm,
+the app downloads the new `displayswitch.exe` (and `displayswitch-cli.exe`, if it is in the same
+folder), verifies the SHA-256 checksum reported by GitHub, replaces the files and restarts. If
+something goes wrong, the old version stays. The folder must be writable for this.
+
+Nothing but the request itself (with the version of the app) is sent to GitHub. To turn the daily
+check off, clear “Look for updates every day” in the settings.
 
 ## Command line
 
@@ -93,6 +106,7 @@ Changes to the file take effect as soon as it is saved.
 ```json
 {
   "confirm_revert_seconds": 0,
+  "check_for_updates": true,
   "profiles": [
     { "name": "Monitor", "hotkey": "Ctrl+Alt+Shift+1", "displays": [ … ] },
     { "name": "TV",      "hotkey": "Ctrl+Alt+Shift+2", "displays": [ … ] }
@@ -109,6 +123,7 @@ Changes to the file take effect as soon as it is saved.
 - `confirm_revert_seconds`: if this is greater than 0, the app asks “Keep?” after switching and
   reverts after this time if there is no answer. The default is `0` (off).
   `displayswitch-cli.exe` never asks, so that scripts do not hang.
+- `check_for_updates`: look for a new version once a day. The default is `true`.
 - `displays` is written by “Save” and does not have to be edited by hand. After changing the
   resolution or refresh rate in the window, `signal` is missing there: Windows then determines the
   exact timing when switching.

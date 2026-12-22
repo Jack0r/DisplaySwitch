@@ -82,14 +82,21 @@ pub struct Profile {
     pub displays: Vec<ProfileDisplay>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
 pub struct Config {
     /// Ask “Keep?” after switching and revert after this many seconds without an
     /// answer. 0 = off (default).
-    #[serde(default)]
     pub confirm_revert_seconds: u32,
-    #[serde(default)]
+    /// Look for a new version on GitHub once a day. Nothing is installed without asking.
+    pub check_for_updates: bool,
     pub profiles: Vec<Profile>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { confirm_revert_seconds: 0, check_for_updates: true, profiles: Vec::new() }
+    }
 }
 
 impl Config {
@@ -169,7 +176,7 @@ mod tests {
 
     #[test]
     fn json_round_trip() {
-        let mut cfg = Config { confirm_revert_seconds: 15, profiles: vec![] };
+        let mut cfg = Config { confirm_revert_seconds: 15, check_for_updates: false, profiles: vec![] };
         let mut p = profile("TV");
         p.displays.push(ProfileDisplay {
             monitor: MonitorId {
@@ -208,8 +215,11 @@ mod tests {
         // Counter-check: broken JSON is an error, not a silently empty configuration.
         std::fs::write(&path, "{ broken").unwrap();
         assert!(load(&path).is_err());
+        // Files from before 0.4.0 do not have `check_for_updates` yet: it is on.
+        std::fs::write(&path, r#"{ "confirm_revert_seconds": 5 }"#).unwrap();
+        assert_eq!(load(&path).unwrap(), Config { confirm_revert_seconds: 5, ..Default::default() });
         // Save and load again.
-        let cfg = Config { confirm_revert_seconds: 0, profiles: vec![profile("A")] };
+        let cfg = Config { profiles: vec![profile("A")], ..Default::default() };
         save(&path, &cfg).unwrap();
         assert_eq!(load(&path).unwrap(), cfg);
         std::fs::remove_dir_all(&dir).unwrap();

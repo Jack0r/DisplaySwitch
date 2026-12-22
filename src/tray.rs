@@ -7,11 +7,13 @@
 use crate::commands;
 use crate::profile::{self, Config};
 use crate::settings::{self, Closed};
+use crate::update::{self, Update};
 use crate::{apply, hotkeys, tooltip, ui};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::time::SystemTime;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -20,14 +22,23 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
+/// A background thread has put something into `UPDATE_EVENTS`.
+const WM_UPDATE: u32 = WM_APP + 2;
 /// From ShellAPI.h (NIN_SELECT | NINF_KEY); windows-sys does not have it.
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const TIMER_CONFIG: usize = 1;
 const CONFIG_POLL_MS: u32 = 2000;
+const TIMER_UPDATE: usize = 2;
+/// First check shortly after the start (with autostart the network may not be ready yet), then
+/// once a day; after a failure a little sooner.
+const UPDATE_FIRST_MS: u32 = 30_000;
+const UPDATE_DAILY_MS: u32 = 24 * 60 * 60 * 1000;
+const UPDATE_RETRY_MS: u32 = 60 * 60 * 1000;
 
 const CMD_SAVE: usize = 1;
 const CMD_EDIT: usize = 2;
 const CMD_EXIT: usize = 3;
+const CMD_UPDATE: usize = 4;
 /// Menu IDs of the profiles: base + index.
 const CMD_PROFILE_BASE: usize = 100;
 /// ID for the trial registration of a new hotkey (profiles use 1, 2, 3 …).
@@ -47,7 +58,23 @@ struct State {
     config_mtime: Option<SystemTime>,
     /// Time of the last keyboard selection of the icon (see `NIN_KEYSELECT`).
     last_key_select: Option<u32>,
+    /// A check or download is running in the background.
+    update_running: bool,
+    /// Newer version found by the last check.
+    update: Option<Update>,
+    /// Version already announced with a balloon (each only once).
+    announced_version: String,
+    /// The last balloon announced an update, so a click on it starts the installation.
+    balloon_offers_update: bool,
 }
+
+enum UpdateEvent {
+    Checked { manual: bool, result: Result<Option<Update>, String> },
+    Installed(Result<(), String>),
+}
+
+/// Results of the background threads, picked up by the window procedure.
+static UPDATE_EVENTS: Mutex<Vec<UpdateEvent>> = Mutex::new(Vec::new());
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -68,11 +95,11 @@ fn mtime(path: &PathBuf) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-pub fn run() -> i32 {
+/// `after_update`: started by the previous version, which is just about to exit.
+pub fn run(after_update: bool) -> i32 {
     unsafe {
         // Only one tray instance per user; the handle stays open until the process ends.
-        let _mutex = CreateMutexW(null(), 0, ui::wide("Local\\DisplaySwitch.Tray").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        if !become_only_instance(if after_update { 100 } else { 1 }) {
             ui::message_box("DisplaySwitch is already running – its icon is in the notification area of the taskbar.", false);
             return 0;
         }
@@ -120,6 +147,10 @@ pub fn run() -> i32 {
                 last_config_error: String::new(),
                 config_mtime: mtime(&config_path),
                 last_key_select: None,
+                update_running: false,
+                update: None,
+                announced_version: String::new(),
+                balloon_offers_update: false,
             })
         });
 
@@ -127,6 +158,10 @@ pub fn run() -> i32 {
         reload_hotkeys();
         update_tooltip();
         SetTimer(hwnd, TIMER_CONFIG, CONFIG_POLL_MS, None);
+        SetTimer(hwnd, TIMER_UPDATE, UPDATE_FIRST_MS, None);
+        if after_update {
+            notify(&format!("Updated to version {}.", update::CURRENT_VERSION), false);
+        }
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -137,6 +172,24 @@ pub fn run() -> i32 {
     }
 }
 
+/// Tries `attempts` times, 100 ms apart. The handle stays open until the process ends.
+fn become_only_instance(attempts: u32) -> bool {
+    let name = ui::wide("Local\\DisplaySwitch.Tray");
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        unsafe {
+            let mutex = CreateMutexW(null(), 0, name.as_ptr());
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return true;
+            }
+            CloseHandle(mutex);
+        }
+    }
+    false
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let taskbar_created = STATE.with(|s| s.borrow().as_ref().map(|s| s.taskbar_created));
     match msg {
@@ -145,6 +198,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match lparam as u32 & 0xFFFF {
                 NIN_POPUPOPEN => show_tooltip(),
                 NIN_POPUPCLOSE => tooltip::hide(),
+                NIN_BALLOONUSERCLICK if with_state(|s| s.balloon_offers_update) => guarded(offer_update),
                 WM_LBUTTONUP => {
                     tooltip::hide();
                     guarded(switch_to_next);
@@ -178,6 +232,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if with_state(|s| std::mem::replace(&mut s.config_mtime, now)) != now {
                 reload_hotkeys();
             }
+            // In case a dialog was open when the event arrived.
+            handle_update_events();
+            0
+        }
+        WM_TIMER if wparam == TIMER_UPDATE => {
+            unsafe { SetTimer(hwnd, TIMER_UPDATE, UPDATE_DAILY_MS, None) };
+            // By now the previous version has certainly exited after an update.
+            if !with_state(|s| s.update_running)
+                && let Ok(exe) = std::env::current_exe()
+            {
+                update::remove_old_files(&exe);
+            }
+            if profile::load(&config_path()).is_ok_and(|c| c.check_for_updates) {
+                check_for_updates(false);
+            }
+            0
+        }
+        WM_UPDATE => {
+            handle_update_events();
             0
         }
         WM_DISPLAYCHANGE => {
@@ -246,6 +319,7 @@ fn notify(text: &str, error: bool) {
     ui::copy_wide(&mut nid.szInfo, text);
     ui::copy_wide(&mut nid.szInfoTitle, ui::APP_TITLE);
     nid.dwInfoFlags = if error { NIIF_ERROR } else { NIIF_INFO };
+    with_state(|s| s.balloon_offers_update = false);
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 }
 
@@ -489,6 +563,100 @@ fn open_json() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Updates
+
+/// Runs `job` in a background thread; its result arrives in `handle_update_events`.
+fn in_background(job: impl FnOnce() -> UpdateEvent + Send + 'static) {
+    with_state(|s| s.update_running = true);
+    let hwnd = with_state(|s| s.hwnd) as isize;
+    std::thread::spawn(move || {
+        let event = job();
+        UPDATE_EVENTS.lock().unwrap().push(event);
+        unsafe { PostMessageW(hwnd as HWND, WM_UPDATE, 0, 0) };
+    });
+}
+
+fn check_for_updates(manual: bool) {
+    if !with_state(|s| s.update_running) {
+        in_background(move || UpdateEvent::Checked { manual, result: update::check() });
+    }
+}
+
+/// Not while a dialog or menu is open; the timer then picks the events up later.
+fn handle_update_events() {
+    if BUSY.with(|b| b.get()) {
+        return;
+    }
+    let events = std::mem::take(&mut *UPDATE_EVENTS.lock().unwrap());
+    for event in events {
+        with_state(|s| s.update_running = false);
+        guarded(|| match event {
+            UpdateEvent::Checked { manual, result } => update_checked(manual, result),
+            UpdateEvent::Installed(result) => update_installed(result),
+        });
+    }
+}
+
+fn update_checked(manual: bool, result: Result<Option<Update>, String>) {
+    match result {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
+            with_state(|s| s.update = Some(update));
+            if manual {
+                offer_update();
+            } else if with_state(|s| std::mem::replace(&mut s.announced_version, version.clone()) != version) {
+                notify(&format!("Version {version} is available. Click here to install it."), false);
+                with_state(|s| s.balloon_offers_update = true);
+            }
+        }
+        Ok(None) => {
+            with_state(|s| s.update = None);
+            if manual {
+                notify(&format!("You have the latest version ({}).", update::CURRENT_VERSION), false);
+            }
+        }
+        Err(e) if manual => notify(&format!("Looking for updates failed. {e}"), true),
+        // Nobody asked, so do not bother anyone: try again later.
+        Err(_) => {
+            let hwnd = with_state(|s| s.hwnd);
+            unsafe { SetTimer(hwnd, TIMER_UPDATE, UPDATE_RETRY_MS, None) };
+        }
+    }
+}
+
+/// Asks before anything is downloaded or replaced.
+fn offer_update() {
+    let (hwnd, running, update) = with_state(|s| (s.hwnd, s.update_running, s.update.clone()));
+    let Some(update) = update.filter(|_| !running) else { return };
+    let text = format!(
+        "DisplaySwitch {} is available (installed: {}).\n\nDownload and install it now? The app then restarts; your profiles are kept.",
+        update.version,
+        update::CURRENT_VERSION
+    );
+    if !ui::question(hwnd, &text) {
+        return;
+    }
+    in_background(move || {
+        let exe = std::env::current_exe().map_err(|e| e.to_string());
+        UpdateEvent::Installed(exe.and_then(|exe| update::install(&update, &exe)))
+    });
+}
+
+fn update_installed(result: Result<(), String>) {
+    let restarted = result.and_then(|_| {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        update::restart(&exe)
+    });
+    match restarted {
+        Ok(()) => {
+            let hwnd = with_state(|s| s.hwnd);
+            unsafe { DestroyWindow(hwnd) };
+        }
+        Err(e) => notify(&format!("Update failed. {e}"), true),
+    }
+}
+
 fn show_menu() {
     let hwnd = with_state(|s| s.hwnd);
     let (cfg, config_error) = match profile::load(&config_path()) {
@@ -517,6 +685,13 @@ fn show_menu() {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, CMD_SAVE, ui::wide("Save as profile…").as_ptr());
         AppendMenuW(menu, MF_STRING, CMD_EDIT, ui::wide("Settings…").as_ptr());
+        let (running, version) = with_state(|s| (s.update_running, s.update.as_ref().map(|u| u.version.clone())));
+        let label = match &version {
+            Some(v) => format!("Update to {v}…"),
+            None => "Check for updates".into(),
+        };
+        let flags = MF_STRING | if running { MF_GRAYED } else { 0 };
+        AppendMenuW(menu, flags, CMD_UPDATE, ui::wide(&label).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, ui::wide("Exit").as_ptr());
 
@@ -532,6 +707,8 @@ fn show_menu() {
             0 => {}
             CMD_SAVE => save_current(),
             CMD_EDIT => edit_config(),
+            CMD_UPDATE if version.is_some() => offer_update(),
+            CMD_UPDATE => check_for_updates(true),
             CMD_EXIT => {
                 DestroyWindow(hwnd);
             }
