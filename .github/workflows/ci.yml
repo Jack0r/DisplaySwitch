@@ -1,13 +1,12 @@
 name: CI
 
-# On every push (all branches): Clippy, tests, release build.
-# No separate pull_request trigger: PRs from this repo show the push run anyway,
-# otherwise CI would run twice per PR push.
-# For a tag `v*` (e.g. v0.2.0) also a GitHub release with both exe files.
+# On every push (all branches) and for pull requests from forks: Clippy, tests, release build.
+# Started by hand on master, it also creates a draft release with both exe files. The draft is
+# published on the GitHub page, so a release never goes live without its files.
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -19,6 +18,8 @@ env:
 jobs:
   build:
     name: Clippy, tests, release build
+    # Pull requests from this repo already have a push run; do not run twice.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -50,8 +51,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Draft release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -59,29 +60,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Guard against mistakes: tag v1.2.3 must match the version in Cargo.toml.
-      - name: Check tag against Cargo.toml
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the Cargo.toml version $version"
-            exit 1
-          fi
-
       - uses: actions/download-artifact@v8
         with:
           name: displayswitch-windows-x64
           path: dist
 
-      # Releases created on the GitHub page already exist here: only attach the files and keep the
-      # hand-written description. Otherwise create a new one with the automatic list.
-      - name: Create or complete the release
+      # A published version is never touched. An existing draft gets the new files and keeps its
+      # description.
+      - name: Create or update the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(dist/displayswitch.exe dist/displayswitch-cli.exe)
-          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --generate-notes
-          fi
+          tag="v$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)"
+          files=(dist/displayswitch.exe dist/displayswitch-cli.exe LICENSE THIRD-PARTY-LICENSES.txt)
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo none)
+          case "$draft" in
+            none)
+              gh release create "$tag" "${files[@]}" --draft --title "$tag" --target "$GITHUB_SHA" --generate-notes ;;
+            true)
+              gh release upload "$tag" "${files[@]}" --clobber
+              gh release edit "$tag" --target "$GITHUB_SHA" ;;
+            *)
+              echo "::error::$tag is already published. Increase the version in Cargo.toml first."
+              exit 1 ;;
+          esac

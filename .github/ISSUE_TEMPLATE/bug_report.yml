@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? Please include any error message.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DisplaySwitch version
+      description: Right-click the exe → Properties → Details
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: Displays
+      description: >
+        Output of `displayswitch-cli.exe info`. It contains the names and device paths of your
+        displays and the folder of the configuration file. Remove anything you do not want to publish.
+      render: text

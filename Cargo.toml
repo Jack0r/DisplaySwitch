@@ -3,6 +3,9 @@ name = "displayswitch"
 version = "0.3.0"
 edition = "2024"
 description = "Small portable tray app for switching display profiles on Windows"
+license = "GPL-3.0-only"
+repository = "https://github.com/Jack0r/DisplaySwitch"
+publish = false
 build = "build.rs"
 
 [lib]

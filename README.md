@@ -1,5 +1,9 @@
 # DisplaySwitch
 
+[![CI](https://github.com/Jack0r/DisplaySwitch/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Jack0r/DisplaySwitch/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Jack0r/DisplaySwitch)](https://github.com/Jack0r/DisplaySwitch/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/github/license/Jack0r/DisplaySwitch)](LICENSE)
+
 Small, portable Windows app for switching between display profiles, e.g. “monitor only” and
 “TV only”. A profile defines which displays are active, which of them is the primary display, and
 their resolution, refresh rate and orientation. Displays that are not needed are switched off.
@@ -9,6 +13,18 @@ their resolution, refresh rate and orientation. Displays that are not needed are
 - The tray app only needs a few MB of memory when idle.
 - All settings are stored in `displayswitch.json` **next to the exe**. You can copy the folder to
   a USB stick or another computer.
+
+## Download
+
+Get `displayswitch.exe` from the
+[latest release](https://github.com/Jack0r/DisplaySwitch/releases/latest) and put it in a folder of
+your choice where you can write files. `displayswitch-cli.exe` is only needed for scripts.
+
+The exe files are not signed, so Windows SmartScreen may show a warning the first time you start
+them: “More info” → “Run anyway”. The release page shows the SHA-256 checksum of each file, which you
+can compare with `Get-FileHash displayswitch.exe`.
+
+To remove the app, turn off “Start with Windows” in the settings, exit it and delete the folder.
 
 ## Usage
 
@@ -131,18 +147,22 @@ VC++ Redistributable. The icon is created by `tools/make-icon.ps1`.
 
 ### CI and releases
 
-On every push, GitHub Actions (`.github/workflows/ci.yml`) runs Clippy (warnings count as errors),
-the tests and a release build on `windows-latest`. Both exe files are then available as an artifact
-of the workflow run.
+On every push and for pull requests from forks, GitHub Actions (`.github/workflows/ci.yml`) runs
+Clippy (warnings count as errors), the tests and a release build on `windows-latest`. Both exe files
+are then available as an artifact of the workflow run.
 
-For a release, increase the version in `Cargo.toml`, commit, and push a matching tag:
+For a release:
 
-```powershell
-git tag v0.2.0
-git push origin v0.2.0
-```
+1. Increase the version in `Cargo.toml`, `Cargo.lock`, `resources/app.rc` and
+   `resources/app.manifest`, update `CHANGELOG.md` and merge to `master`.
+2. Under Actions → CI → “Run workflow”, start the workflow on `master`. It creates a draft release
+   for this version with both exe files attached.
+3. Check the description of the draft and publish it. This also creates the tag.
 
-The workflow then creates a GitHub release with `displayswitch.exe` and `displayswitch-cli.exe`.
-If the release and its tag were already created on the GitHub page, it only attaches the files and
-leaves the description alone.
-If the tag does not match the version in `Cargo.toml`, it stops.
+## License
+
+Copyright © 2026 Robin Hielscher
+
+DisplaySwitch is free software under the [GNU General Public License v3.0](LICENSE)
+(GPL-3.0-only). It comes without any warranty. The licenses of the libraries it contains are in
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

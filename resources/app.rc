@@ -13,6 +13,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "DisplaySwitch - switch display profiles"
       VALUE "ProductName", "DisplaySwitch"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Robin Hielscher. License: GPL-3.0"
       VALUE "FileVersion", "0.3.0"
       VALUE "ProductVersion", "0.3.0"
     END
