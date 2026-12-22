@@ -8,7 +8,7 @@ Small, portable Windows app for switching between display profiles, e.g. “moni
 “TV only”. A profile defines which displays are active, which of them is the primary display, and
 their resolution, refresh rate and orientation. Displays that are not needed are switched off.
 
-- Two exe files of about 510 KB (tray app) and 350 KB (command line), no installation and no
+- Two exe files of about 520 KB (tray app) and 350 KB (command line), no installation and no
   runtime required (Windows 10/11, x64).
 - The tray app only needs a few MB of memory when idle.
 - All settings are stored in `displayswitch.json` **next to the exe**. You can copy the folder to
@@ -171,7 +171,8 @@ For a release:
 1. Increase the version in `Cargo.toml`, `Cargo.lock`, `resources/app.rc` and
    `resources/app.manifest`, update `CHANGELOG.md` and merge to `master`.
 2. Under Actions → CI → “Run workflow”, start the workflow on `master`. It creates a draft release
-   for this version with both exe files attached.
+   for this version with both exe files attached and the section from `CHANGELOG.md` as its
+   description.
 3. Check the description of the draft and publish it. This also creates the tag.
 
 ## License
