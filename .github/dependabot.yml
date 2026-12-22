@@ -7,6 +7,9 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    # Deliberately kept at 0.59, see Cargo.toml.
+    ignore:
+      - dependency-name: windows-sys
   - package-ecosystem: github-actions
     directory: /
     schedule:
