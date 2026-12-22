@@ -1,5 +1,4 @@
-//! Kleine Win32-Oberflächenhelfer: Meldungen, „Behalten?“-Abfrage, Eingabe von Namen und
-//! Tastenkürzeln, Autostart.
+//! Kleine Win32-Oberflächenhelfer: Meldungen, „Behalten?“-Abfrage, Eingabe von Namen, Autostart.
 
 use crate::apply;
 use crate::ccd::RawConfig;
@@ -9,7 +8,6 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Registry::*;
-use windows_sys::Win32::UI::Controls::{HKM_GETHOTKEY, HKM_SETHOTKEY, ICC_HOTKEY_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -75,10 +73,10 @@ pub fn confirm_or_revert(previous: Option<&RawConfig>, seconds: u32) -> Option<R
 }
 
 // ---------------------------------------------------------------------------------------------
-// Eingabefenster für Namen und Tastenkürzel (kleines modales Fenster ohne Ressourcen)
+// Eingabefenster für Namen (kleines modales Fenster ohne Ressourcen)
 
 /// Ja/Nein-Abfrage; „Nein“ ist vorausgewählt, damit ein versehentliches Enter nichts zerstört.
-/// `owner` wird (wie bei den Eingabefenstern) nur an Windows weitergereicht, nie selbst dereferenziert.
+/// `owner` wird (wie beim Eingabefenster) nur an Windows weitergereicht, nie selbst dereferenziert.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn confirm(owner: HWND, text: &str) -> bool {
     unsafe {
@@ -98,25 +96,11 @@ thread_local! {
 #[derive(Default)]
 struct InputState {
     field: HWND,
-    hotkey: bool,
     done: bool,
-    result: Option<DialogValue>,
-}
-
-enum DialogValue {
-    Text(String),
-    Hotkey(u32),
-}
-
-/// Was im Fenster abgefragt wird, mit Vorbelegung.
-enum Field<'a> {
-    Text(&'a str),
-    /// Wert im Format des Windows-Kürzelfelds (siehe `hotkeys::from_hotkey_field`).
-    Hotkey(u32),
+    result: Option<String>,
 }
 
 const ID_FIELD: i32 = 100;
-const ID_CLEAR: i32 = 101;
 const NAME_MAX_CHARS: usize = crate::profile::NAME_MAX_CHARS;
 
 unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -124,19 +108,14 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
         match msg {
             WM_COMMAND => {
                 let id = (wparam & 0xFFFF) as i32;
-                let (field, hotkey) = INPUT.with(|s| {
-                    let s = s.borrow();
-                    (s.field, s.hotkey)
-                });
+                let field = INPUT.with(|s| s.borrow().field);
                 let result = match id {
-                    IDOK if hotkey => Some(Some(DialogValue::Hotkey(SendMessageW(field, HKM_GETHOTKEY, 0, 0) as u32 & 0xFFFF))),
                     IDOK => {
                         let mut buf = [0u16; NAME_MAX_CHARS + 1];
                         let n = GetWindowTextW(field, buf.as_mut_ptr(), buf.len() as i32);
                         let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]).trim().to_string();
-                        Some((!text.is_empty()).then_some(DialogValue::Text(text)))
+                        Some((!text.is_empty()).then_some(text))
                     }
-                    ID_CLEAR => Some(Some(DialogValue::Hotkey(0))),
                     IDCANCEL => Some(None),
                     _ => None,
                 };
@@ -162,23 +141,8 @@ unsafe extern "system" fn input_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
 }
 
 /// Fragt einen Text ab. `None` bei Abbruch oder leerer Eingabe.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // `owner` geht nur an Windows
 pub fn input_box(owner: HWND, title: &str, prompt: &str, default: &str, ok_label: &str) -> Option<String> {
-    match dialog(owner, title, prompt, Field::Text(default), ok_label)? {
-        DialogValue::Text(t) => Some(t),
-        DialogValue::Hotkey(_) => None,
-    }
-}
-
-/// Fragt ein Tastenkürzel per Tastendruck ab (Windows-Kürzelfeld, ohne Win-Taste).
-/// `None` bei Abbruch, sonst der Wert des Felds; 0 = leer oder „Kein Kürzel“ gewählt.
-pub fn hotkey_box(owner: HWND, title: &str, prompt: &str, current: u32) -> Option<u32> {
-    match dialog(owner, title, prompt, Field::Hotkey(current), "Speichern")? {
-        DialogValue::Hotkey(v) => Some(v),
-        DialogValue::Text(_) => None,
-    }
-}
-
-fn dialog(owner: HWND, title: &str, prompt: &str, field: Field, ok_label: &str) -> Option<DialogValue> {
     unsafe {
         let hinst = GetModuleHandleW(null());
         let class = wide("DisplaySwitchInput");
@@ -197,10 +161,6 @@ fn dialog(owner: HWND, title: &str, prompt: &str, field: Field, ok_label: &str) 
             hIconSm: null_mut(),
         };
         RegisterClassExW(&wc); // schlägt beim zweiten Mal fehl (Klasse existiert) – unschädlich
-        if matches!(field, Field::Hotkey(_)) {
-            let icc = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_HOTKEY_CLASS };
-            InitCommonControlsEx(&icc);
-        }
 
         let dpi = GetDpiForSystem().max(96);
         let px = |v: i32| v * dpi as i32 / 96;
@@ -254,37 +214,22 @@ fn dialog(owner: HWND, title: &str, prompt: &str, field: Field, ok_label: &str) 
             SendMessageW(c, WM_SETFONT, font as usize, 1);
             c
         };
-        // Zwei Zeilen Platz, z. B. für „Aktuell: …“ beim Tastenkürzel.
         make("STATIC", prompt, 0, 0, margin, margin, cw - 2 * margin, px(34), -1);
         const ES_AUTOHSCROLL: u32 = 0x80;
         const BS_DEFPUSHBUTTON: u32 = 0x1;
         const EM_SETSEL: u32 = 0x00B1;
         const EM_LIMITTEXT: u32 = 0x00C5;
         let (fy, fw, fh) = (px(52), cw - 2 * margin, px(24));
-        let is_hotkey = matches!(field, Field::Hotkey(_));
-        let edit = match field {
-            Field::Text(default) => {
-                let e = make("EDIT", default, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, margin, fy, fw, fh, ID_FIELD);
-                SendMessageW(e, EM_LIMITTEXT, NAME_MAX_CHARS, 0);
-                SendMessageW(e, EM_SETSEL, 0, -1);
-                e
-            }
-            Field::Hotkey(current) => {
-                let e = make("msctls_hotkey32", "", WS_TABSTOP, WS_EX_CLIENTEDGE, margin, fy, fw, fh, ID_FIELD);
-                SendMessageW(e, HKM_SETHOTKEY, (current & 0xFFFF) as usize, 0);
-                e
-            }
-        };
+        let edit = make("EDIT", default, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, margin, fy, fw, fh, ID_FIELD);
+        SendMessageW(edit, EM_LIMITTEXT, NAME_MAX_CHARS, 0);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
         let bw = px(88);
         let by = px(90);
         let gap = px(8);
         make("BUTTON", ok_label, WS_TABSTOP | BS_DEFPUSHBUTTON, 0, cw - margin - 2 * bw - gap, by, bw, px(26), IDOK);
         make("BUTTON", "Abbrechen", WS_TABSTOP, 0, cw - margin - bw, by, bw, px(26), IDCANCEL);
-        if is_hotkey {
-            make("BUTTON", "Kein Kürzel", WS_TABSTOP, 0, margin, by, bw, px(26), ID_CLEAR);
-        }
 
-        INPUT.with(|s| *s.borrow_mut() = InputState { field: edit, hotkey: is_hotkey, done: false, result: None });
+        INPUT.with(|s| *s.borrow_mut() = InputState { field: edit, done: false, result: None });
         if !owner.is_null() {
             EnableWindow(owner, 0);
         }
@@ -295,7 +240,7 @@ fn dialog(owner: HWND, title: &str, prompt: &str, field: Field, ok_label: &str) 
         let mut msg: MSG = std::mem::zeroed();
         while !INPUT.with(|s| s.borrow().done) && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             // Escape schließt (IsDialogMessage macht daraus IDCANCEL), Enter löst den
-            // Standard-Button aus. Das Kürzelfeld nimmt alle übrigen Tasten selbst an.
+            // Standard-Button aus.
             if IsDialogMessageW(dlg, &msg) == 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
