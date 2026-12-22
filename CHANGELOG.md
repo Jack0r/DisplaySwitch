@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- The settings window now shows the version and the license of the app, with links to the license
+  texts and the source code.
+
 ## 0.4.1
 
 - No changes to the app itself. This version is the first one that can be installed with the new update function.

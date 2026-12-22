@@ -10,6 +10,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const APP_TITLE: &str = "DisplaySwitch";
@@ -37,6 +38,12 @@ pub fn message_box(text: &str, error: bool) {
     unsafe {
         MessageBoxW(null_mut(), wide(text).as_ptr(), wide(APP_TITLE).as_ptr(), MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
     }
+}
+
+/// Opens a null-terminated address in the default browser.
+pub(crate) fn open_url(owner: HWND, url: &[u16]) {
+    debug_assert!(url.contains(&0));
+    unsafe { ShellExecuteW(owner, wide("open").as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
 
 type MessageBoxTimeoutFn = unsafe extern "system" fn(HWND, *const u16, *const u16, u32, u16, u32) -> i32;

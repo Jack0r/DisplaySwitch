@@ -47,7 +47,8 @@ Other menu items:
 - **Settings…** opens a window:
   - name, hotkey, order and primary display of each profile; profiles are also deleted here,
   - resolution, refresh rate and orientation of each display in a profile,
-  - in general, the “Keep?” prompt, autostart and the daily look for updates.
+  - in general, the “Keep?” prompt, autostart and the daily look for updates,
+  - at the bottom, the version and the license of the app.
 
   To set a hotkey, simply press the combination in the input field. The field does not support the
   Win key: enter hotkeys with `Win` in the JSON file only (they are kept as long as you do not
