@@ -25,7 +25,9 @@ pub const MODE_TARGET: u32 = 2;
 const ERROR_SUCCESS: i32 = 0;
 const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 
+const DEVICE_INFO_GET_SOURCE_NAME: u32 = 1;
 const DEVICE_INFO_GET_TARGET_NAME: u32 = 2;
+const DEVICE_INFO_GET_TARGET_PREFERRED_MODE: u32 = 3;
 const DEVICE_INFO_GET_ADAPTER_NAME: u32 = 4;
 
 #[repr(C)]
@@ -144,6 +146,8 @@ const _: () = assert!(size_of::<SourceMode>() == 20);
 const _: () = assert!(size_of::<DeviceInfoHeader>() == 20);
 const _: () = assert!(size_of::<TargetDeviceName>() == 420);
 const _: () = assert!(size_of::<AdapterName>() == 276);
+const _: () = assert!(size_of::<SourceDeviceName>() == 84);
+const _: () = assert!(size_of::<TargetPreferredMode>() == 80);
 
 const TARGET_FLAG_EDID_IDS_VALID: u32 = 0x4;
 
@@ -172,6 +176,20 @@ struct TargetDeviceName {
 struct AdapterName {
     header: DeviceInfoHeader,
     adapter_device_path: [u16; 128],
+}
+
+#[repr(C)]
+struct SourceDeviceName {
+    header: DeviceInfoHeader,
+    gdi_device_name: [u16; 32],
+}
+
+#[repr(C)]
+struct TargetPreferredMode {
+    header: DeviceInfoHeader,
+    width: u32,
+    height: u32,
+    signal: VideoSignalInfo,
 }
 
 #[link(name = "user32")]
@@ -315,6 +333,39 @@ pub fn adapter_path(adapter_id: Luid) -> Option<String> {
     };
     let rc = unsafe { DisplayConfigGetDeviceInfo((&mut packet as *mut AdapterName).cast()) };
     (rc == ERROR_SUCCESS).then(|| wide_to_string(&packet.adapter_device_path))
+}
+
+/// GDI-Name einer aktiven Quelle (z. B. `\\.\DISPLAY1`), nullterminiert für EnumDisplaySettings.
+pub fn source_gdi_name(adapter_id: Luid, source_id: u32) -> Option<[u16; 32]> {
+    let mut packet = SourceDeviceName {
+        header: DeviceInfoHeader {
+            info_type: DEVICE_INFO_GET_SOURCE_NAME,
+            size: size_of::<SourceDeviceName>() as u32,
+            adapter_id,
+            id: source_id,
+        },
+        gdi_device_name: [0; 32],
+    };
+    let rc = unsafe { DisplayConfigGetDeviceInfo((&mut packet as *mut SourceDeviceName).cast()) };
+    (rc == ERROR_SUCCESS).then_some(packet.gdi_device_name)
+}
+
+/// Bevorzugter Modus laut Bildschirm (Breite, Höhe, Rate); auch für abgeschaltete Bildschirme.
+pub fn preferred_mode(adapter_id: Luid, target_id: u32) -> Option<(u32, u32, Rational)> {
+    let mut packet = TargetPreferredMode {
+        header: DeviceInfoHeader {
+            info_type: DEVICE_INFO_GET_TARGET_PREFERRED_MODE,
+            size: size_of::<TargetPreferredMode>() as u32,
+            adapter_id,
+            id: target_id,
+        },
+        width: 0,
+        height: 0,
+        signal: VideoSignalInfo::default(),
+    };
+    let rc = unsafe { DisplayConfigGetDeviceInfo((&mut packet as *mut TargetPreferredMode).cast()) };
+    (rc == ERROR_SUCCESS && packet.width != 0 && packet.height != 0)
+        .then_some((packet.width, packet.height, packet.signal.v_sync_freq))
 }
 
 /// Lesbarer Name des Anschlusses (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY).

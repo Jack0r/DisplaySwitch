@@ -4,7 +4,9 @@
 pub mod apply;
 pub mod ccd;
 pub mod commands;
+pub mod edit;
 pub mod hotkeys;
 pub mod profile;
+pub mod settings;
 pub mod tray;
 pub mod ui;

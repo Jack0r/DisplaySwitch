@@ -6,6 +6,7 @@
 
 use crate::commands;
 use crate::profile::{self, Config};
+use crate::settings::{self, Closed};
 use crate::{apply, hotkeys, ui};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -468,17 +469,43 @@ fn ask_hotkey(name: &str, current: Option<&str>) -> Result<Option<String>, Strin
             continue;
         }
         // Belegt ein anderes Programm die Kombination? Alle eigenen sind gerade abgemeldet.
-        let (m, k) = hotkeys::parse(&text)?;
-        if unsafe { RegisterHotKey(hwnd, HOTKEY_TEST_ID, m, k) } == 0 {
+        if !hotkey_free(&text) {
             notify(&format!("{text} ist schon von einem anderen Programm belegt."), true);
             continue;
         }
-        unsafe { UnregisterHotKey(hwnd, HOTKEY_TEST_ID) };
         return Ok(Some(text));
     }
 }
 
+/// Probe-Anmeldung: Ist die Kombination frei? Die eigenen Kürzel müssen dafür abgemeldet sein.
+fn hotkey_free(text: &str) -> bool {
+    let hwnd = with_state(|s| s.hwnd);
+    let Ok((mods, vk)) = hotkeys::parse(text) else { return false };
+    unsafe { RegisterHotKey(hwnd, HOTKEY_TEST_ID, mods, vk) != 0 && UnregisterHotKey(hwnd, HOTKEY_TEST_ID) != 0 }
+}
+
 fn edit_config() {
+    let (hwnd, path) = with_state(|s| (s.hwnd, s.config_path.clone()));
+    // Eine fehlerhafte Datei kann der Dialog nicht bearbeiten, also von Hand. Die bisherigen
+    // Kürzel bleiben dabei angemeldet.
+    if load_or_notify().is_none() {
+        open_json();
+        return;
+    }
+    // Wie beim Kürzel-Dialog: abmelden, damit das Kürzelfeld die Tasten sieht.
+    unregister_all_hotkeys();
+    let result = settings::run(hwnd, &path, hotkey_free);
+    // Auch nach „Abbrechen“ neu laden: meldet die Kürzel wieder an.
+    config_written();
+    match result {
+        Ok(Closed::Saved) => notify("Konfiguration gespeichert.", false),
+        Ok(Closed::Cancelled) => {}
+        Ok(Closed::OpenJson) => open_json(),
+        Err(e) => notify(&e, true),
+    }
+}
+
+fn open_json() {
     let path = config_path();
     if !path.exists()
         && let Err(e) = profile::save(&path, &Config::default()) {
@@ -534,7 +561,7 @@ fn show_menu() {
         let manage_flags = if cfg.profiles.is_empty() { MF_GRAYED } else { 0 };
         AppendMenuW(menu, MF_STRING | MF_POPUP | manage_flags, manage as usize, ui::wide("Profile verwalten").as_ptr());
         AppendMenuW(menu, MF_STRING, CMD_SAVE, ui::wide("Aktuelle Konfiguration als Profil speichern…").as_ptr());
-        AppendMenuW(menu, MF_STRING, CMD_EDIT, ui::wide("Konfiguration bearbeiten").as_ptr());
+        AppendMenuW(menu, MF_STRING, CMD_EDIT, ui::wide("Konfiguration bearbeiten…").as_ptr());
         let auto = if ui::autostart_enabled() { MF_CHECKED } else { 0 };
         AppendMenuW(menu, MF_STRING | auto, CMD_AUTOSTART, ui::wide("Mit Windows starten").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
